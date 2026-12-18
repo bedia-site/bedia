@@ -3,12 +3,14 @@
 
 const SUPABASE_URL = 'https://xnrmfpuhktabeqlcraaw.supabase.co';
 const SUPABASE_KEY = 'sb_publishable_u2dbIcCN2FqBLlvoutZslw_wEVlYGn8'; // chave pública
-const SUPPORT_EMAIL = 'suporte@bedia.com';   // troca pelo teu e-mail real
+const SUPPORT_EMAIL = 'hexagono@gmail.com';
 const BUCKET = 'art';
 const MIN_VOTES = 3, MIN_AVG = 4;            // igual ao supabase.sql
-const PAGE = 20, MAX_PAGES = 80;
-const PDFJS = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/';
+const PAGE = 20, MAX_IMAGES = 80, MAX_PDF_MB = 50;
+const PDFJS = './pdfjs/';   // PDF.js guardado no próprio site (pasta pdfjs)
 const CATEGORIES = ['Mangá / Quadrinhos', 'Personagens Originais', 'Ilustração 2D', 'Esboços'];
+const GENRES = ['Ação', 'Aventura', 'Comédia', 'Drama', 'Fantasia', 'Romance', 'Terror', 'Ficção científica', 'Slice of life', 'Esportes', 'Mistério', 'Sobrenatural', 'Shounen', 'Seinen', 'Isekai', 'Outro'];
+const KINDS = { manga: 'Mangá', fanart: 'Fã arte', art: 'Arte própria' };
 const AUTHOR = 'author:profiles!posts_author_id_fkey(id,handle,color,avatar_url)';
 
 const sb = window.supabase ? window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY) : null;
@@ -20,6 +22,15 @@ const app = $('#app');
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const must = (r) => { if (r.error) throw r.error; return r.data; };
 const likeSafe = (s) => s.replace(/[\\%_]/g, '\\$&');
+/* só aceita ficheiros que estão no teu Storage (segurança) */
+const safeUrl = (u) => (typeof u === 'string' && u.startsWith(SUPABASE_URL + '/storage/')) ? u : '';
+const isArt = (p) => !!p.kind && p.kind !== 'manga';
+
+const ICON = {
+  bell: '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg>',
+  moon: '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3 7 7 0 0 0 21 12.8z"/></svg>',
+  sun: '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>'
+};
 
 function ago(date) {
   const s = (Date.now() - new Date(date)) / 1000;
@@ -38,28 +49,32 @@ function toast(text) {
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => t.hidePopover && t.matches(':popover-open') && t.hidePopover(), 3200);
 }
-function fail(e) { console.error(e); toast('Algo correu mal. Verifica a ligação e tenta de novo.'); }
+function fail(e) { console.error(e); toast('Algo correu mal' + (e?.message ? ': ' + String(e.message).slice(0, 110) : '. Verifica a ligação e tenta de novo.')); }
 
 function avatar(u, size = '') {
-  if (u?.avatar_url) return `<img class="avatar ${size}" src="${esc(u.avatar_url)}" alt="">`;
+  const url = safeUrl(u?.avatar_url);
+  if (url) return `<img class="avatar ${size}" src="${esc(url)}" alt="">`;
   const color = /^#[0-9a-f]{6}$/i.test(u?.color) ? u.color : '#e63b2e';
   return `<span class="avatar ${size}" style="background:${color}">${esc((u?.handle || '?')[0].toUpperCase())}</span>`;
 }
 
 function stars(p) {
   const avg = Number(p.rating_avg) || 0;
-  const text = p.rating_count ? `${avg.toFixed(1)} (${p.rating_count})` : 'Sem votos';
+  const text = p.rating_count ? avg.toFixed(1) : 'Sem avaliação';
   return `<span class="stars-view" aria-label="Avaliação: ${text}"><i style="--p:${avg * 20}%" aria-hidden="true">★★★★★</i>${text}</span>`;
 }
 
+const thumbOf = (p) => esc(safeUrl(p.thumb) || safeUrl(p.images?.[0]));
+
 function card(p, rank) {
+  const label = KINDS[p.kind] || 'Mangá';
   return `<article class="card">
     <a href="#/obra/${esc(p.id)}">
       <span class="cover ${p.nsfw ? 'blur' : ''}">
-        <img src="${esc(p.thumb || p.images?.[0])}" alt="" loading="lazy">
+        <img src="${thumbOf(p)}" alt="" loading="lazy">
         ${rank ? `<span class="rank">${rank}º</span>` : ''}
         ${p.featured && !rank ? '<span class="seal">★ Destaque</span>' : ''}
-        <span class="tag">${p.nsfw ? 'Sensível · ' : ''}${p.images?.length || 1} pág.</span>
+        <span class="tag">${p.nsfw ? 'Sensível · ' : ''}${p.for_sale ? `À venda${p.price ? ' · ' + esc(p.price) : ''}` : label}</span>
       </span>
       <h3>${esc(p.title)}</h3>
     </a>
@@ -87,11 +102,12 @@ async function loadSession() {
 }
 
 async function paintAccount() {
+  paintMenu();
   const box = $('#account');
   if (!me) { box.innerHTML = '<button class="btn" data-action="login">Entrar</button>'; return; }
   const { count } = await sb.from('notifications').select('id', { count: 'exact', head: true }).eq('to_id', me.id).eq('read', false);
   box.innerHTML = `
-    <a class="icon" href="#/avisos" aria-label="Notificações" style="display:grid;place-items:center">🔔${count ? `<span class="badge">${count > 99 ? '99+' : count}</span>` : ''}</a>
+    <a class="icon" href="#/avisos" aria-label="Notificações${count ? ` (${count} novas)` : ''}">${ICON.bell}${count ? `<span class="badge">${count > 99 ? '99+' : count}</span>` : ''}</a>
     <a href="#/u/${encodeURIComponent(me.handle)}" aria-label="O meu perfil">${avatar(me)}</a>`;
 }
 
@@ -110,8 +126,11 @@ async function route() {
   const [path, query = ''] = hash.split('?');
   const [name = '', arg = ''] = path.split('/');
   const params = new URLSearchParams(query);
-  const views = { '': home, destaques: ranking, explorar: explore, seguindo: following, salvos: savedPage, obra: work, u: profile, avisos: notifications };
+  const views = { ler: read, venda: forSale, '': home, destaques: ranking, explorar: explore, seguindo: following, salvos: savedPage, obra: work, u: profile, avisos: notifications };
   const tab = name === '' ? 'home' : name;
+  document.body.classList.remove('no-scroll');
+  if (observer) { observer.disconnect(); observer = null; }
+  if (readerCleanup) { readerCleanup(); readerCleanup = null; }
   $$('#tabs a').forEach(a => a.classList.toggle('on', a.dataset.tab === tab));
   if (name !== 'explorar') $('#searchInput').value = '';
   const my = ++ticket;
@@ -119,7 +138,7 @@ async function route() {
   app.innerHTML = '<p class="muted">A carregar…</p>';
   window.scrollTo(0, 0);
   try {
-    await (views[name] || home)(my, decodeURIComponent(arg), params);
+    await (views[name] || home)(my, decodeURIComponent(arg), params, path.split('/')[2]);
   } catch (e) {
     if (my !== ticket) return;
     console.error(e);
@@ -166,9 +185,9 @@ async function home(my) {
         <h1>${esc(first.title)}</h1>
         ${stars(first)}
         <p>${esc((first.description || 'Uma das obras mais bem avaliadas pela comunidade.').slice(0, 180))}</p>
-        <a class="btn primary" href="#/obra/${esc(first.id)}">Ler agora</a>
+        <a class="btn primary" href="#/obra/${esc(first.id)}">${isArt(first) ? 'Ver agora' : 'Ler agora'}</a>
       </div>
-      <a class="cover" href="#/obra/${esc(first.id)}"><img src="${esc(first.thumb || first.images?.[0])}" alt="${esc(first.title)}"></a>
+      <a class="cover" href="#/obra/${esc(first.id)}"><img src="${thumbOf(first)}" alt="${esc(first.title)}"></a>
     </section>` : `
     <section class="hero">
       <div>
@@ -182,7 +201,7 @@ async function home(my) {
   app.innerHTML = `${hero}
     ${rest.length ? `<section><div class="head"><h2>Mais bem avaliadas</h2><a class="link" href="#/destaques">Ver ranking</a></div>
       <div class="rail">${rest.map(p => card(p)).join('')}</div></section>` : ''}
-    <section><div class="head"><h2>Acabadas de chegar</h2><a class="link" href="#/explorar">Ver tudo</a></div>
+    <section><div class="head"><h2>Obras publicadas</h2><a class="link" href="#/explorar">Ver tudo</a></div>
       ${recent.length ? `<div class="grid">${recent.map(p => card(p)).join('')}</div>` : empty('Ainda não há obras', 'Sê o primeiro a publicar.')}
     </section>`;
 }
@@ -191,7 +210,7 @@ async function ranking(my) {
   const rows = must(await posts().eq('featured', true).order('rating_score', { ascending: false }).order('rating_count', { ascending: false }).limit(50));
   if (my !== ticket) return;
   app.innerHTML = `<div class="head"><div><h2>★ Destaques</h2>
-      <p class="muted">Entram aqui as obras com pelo menos ${MIN_VOTES} votos e média de ${MIN_AVG} estrelas ou mais.</p></div></div>
+      <p class="muted">Entram aqui as obras com boa avaliação: média de ${MIN_AVG} estrelas ou mais.</p></div></div>
     ${rows.length ? `<div class="grid">${rows.map((p, i) => card(p, i + 1)).join('')}</div>`
       : empty('Ainda não há destaques', 'Avalia as obras de que gostas para as trazeres para aqui.', '<a class="btn primary" href="#/explorar">Explorar obras</a>')}`;
 }
@@ -199,25 +218,33 @@ async function ranking(my) {
 async function explore(my, _, params) {
   const q = params.get('q') || '';
   const cat = params.get('cat') || '';
+  const kind = params.get('kind') || '';
   const sort = params.get('sort') || 'recent';
+  const genre = params.get('genre') || '';
   $('#searchInput').value = q;
   const link = (patch) => {
-    const p = new URLSearchParams({ q, cat, sort, ...patch });
+    const p = new URLSearchParams({ q, cat, kind, genre, sort, ...patch });
     return '#/explorar?' + p;
   };
   app.innerHTML = `
     <div class="head"><h2>${q ? `Resultados para “${esc(q)}”` : 'Explorar'}</h2>
+      <label class="muted">Género <select id="genreSel"><option value="">Todos</option>${GENRES.map(g => `<option>${esc(g)}</option>`).join('')}</select></label>
       <label class="muted">Ordenar <select id="sort">
         <option value="recent">Mais recentes</option><option value="rating">Melhor avaliadas</option><option value="talk">Mais comentadas</option>
       </select></label></div>
-    <div class="chips">${['', ...CATEGORIES].map(c => `<a class="btn ${c === cat ? 'on' : ''}" href="${esc(link({ cat: c }))}">${esc(c || 'Todas')}</a>`).join('')}</div>
+    <div class="chips">${[['', 'Tudo'], ...Object.entries(KINDS)].map(([k, n]) => `<a class="btn ${k === kind ? 'on' : ''}" href="${esc(link({ kind: k }))}">${esc(n)}</a>`).join('')}</div>
+    <div class="chips">${['', ...CATEGORIES].map(c => `<a class="btn ${c === cat ? 'on' : ''}" href="${esc(link({ cat: c }))}">${esc(c || 'Todas as categorias')}</a>`).join('')}</div>
     <div id="results"></div>`;
   $('#sort').value = sort;
+  $('#genreSel').value = genre;
+  $('#genreSel').onchange = (e) => { location.hash = link({ genre: e.target.value }); };
   $('#sort').onchange = (e) => { location.hash = link({ sort: e.target.value }); };
   const order = { recent: 'created_at', rating: 'rating_score', talk: 'comment_count' }[sort] || 'created_at';
   await list(my, $('#results'), () => {
     let query = posts();
     if (cat) query = query.eq('category', cat);
+    if (kind) query = query.eq('kind', kind);
+    if (genre) query = query.contains('genres', [genre]);
     if (q) query = query.ilike('search', `%${likeSafe(q.replace(/^[#@]/, '').toLowerCase())}%`);
     return query.order(order, { ascending: false });
   }, empty('Nada encontrado', 'Experimenta outra palavra ou categoria.'));
@@ -236,7 +263,7 @@ async function following(my) {
 async function savedPage(my) {
   if (!me) { app.innerHTML = empty('Obras guardadas', 'Entra para veres a tua lista.', '<button class="btn primary" data-action="login">Entrar</button>'); return; }
   app.innerHTML = '<div class="head"><h2>Guardados</h2></div><div id="results"></div>';
-  const none = empty('Nada guardado', 'Carrega em “Guardar” numa obra para a leres depois.', '<a class="btn primary" href="#/explorar">Explorar</a>');
+  const none = empty('Nada guardado', 'Carrega em “Guardar” numa obra para a veres depois.', '<a class="btn primary" href="#/explorar">Explorar</a>');
   if (!saved.size) { $('#results').innerHTML = none; return; }
   const ids = [...saved].slice(-200);
   await list(my, $('#results'), () => posts().in('id', ids).order('created_at', { ascending: false }), none);
@@ -245,20 +272,47 @@ async function savedPage(my) {
 /* ---------- página da obra ---------- */
 let current = null, myStars = 0, replyTo = null, comments = [];
 
+/* obras antigas não têm capítulos: as imagens contam como capítulo 1 */
+async function chaptersOf(p) {
+  const rows = must(await sb.from('chapters').select('*').eq('post_id', p.id).order('position').order('created_at'));
+  if (rows.length) return rows;
+  return p.images?.length ? [{ id: p.id, title: 'Capítulo 1', kind: 'images', images: p.images, legacy: true }] : [];
+}
+
 async function work(my, id) {
   const p = must(await posts().eq('id', id).maybeSingle());
   if (my !== ticket) return;
   if (!p) { app.innerHTML = empty('Obra não encontrada', 'Pode ter sido apagada.', '<a class="btn" href="#/">Voltar ao início</a>'); return; }
+  const own0 = me?.id === p.author_id;
+  const hasAccess = me && p.for_sale && !own0 ? !!must(await sb.from('access').select('post_id').eq('post_id', id).eq('user_id', me.id).maybeSingle()) : false;
+  const locked = p.for_sale && !own0 && !hasAccess;
+  const chapters = locked ? [] : await chaptersOf(p);
   const [mine, follow] = me ? (await Promise.all([
     sb.from('ratings').select('stars').eq('post_id', id).eq('user_id', me.id).maybeSingle(),
     sb.from('follows').select('followed_id').eq('follower_id', me.id).eq('followed_id', p.author_id).maybeSingle()
   ])).map(must) : [null, null];
   if (my !== ticket) return;
-  current = p; myStars = mine?.stars || 0; replyTo = null;
+  p.liked = me ? !!must(await sb.from('likes').select('post_id').eq('post_id', id).eq('user_id', me.id).maybeSingle()) : false;
+  if (my !== ticket) return;
+  current = p; current.chapters = chapters; myStars = mine?.stars || 0; replyTo = null;
   document.title = `${p.title} · Bédia`;
   const own = me?.id === p.author_id;
+  const art = isArt(p);
+  const gallery = chapters.flatMap(c => c.images || []).map(safeUrl).filter(Boolean);
+  const lockedHtml = `<span class="cover main-cover ${p.nsfw ? 'blur' : ''}"><img src="${thumbOf(p)}" alt="Capa de ${esc(p.title)}"></span>
+    <div class="panel"><h3>Mangá à venda</h3><p class="muted">Os capítulos ficam disponíveis depois de comprares e de o vendedor liberar a tua leitura.</p></div>`;
+  const left = locked ? lockedHtml : art
+    ? `<div class="panel gallery ${p.nsfw ? '' : ''}">${gallery.map((s, i) => `<img src="${esc(s)}" alt="${esc(p.title)} ${i + 1}" ${i ? 'loading="lazy"' : ''}>`).join('') || '<p class="muted">Sem imagens.</p>'}</div>
+       ${own ? '<button class="btn" data-action="edit" data-step="2">Editar imagens</button>' : ''}`
+    : `<span class="cover main-cover ${p.nsfw ? 'blur' : ''}"><img src="${thumbOf(p)}" alt="Capa de ${esc(p.title)}"></span>
+      <div class="panel">
+        <h3>Capítulos (${chapters.length})</h3><br>
+        <ol class="chapters">${chapters.map((c, i) => `<li><a href="#/ler/${esc(p.id)}/${i + 1}"><span>${i + 1}. ${esc(c.title)}</span><span>Ler ›</span></a></li>`).join('')
+          || '<li class="muted">Ainda não há capítulos.</li>'}</ol>
+        ${own ? '<br><button class="btn" data-action="edit" data-step="2">Organizar capítulos</button>' : ''}
+      </div>`;
   app.innerHTML = `<div class="work">
-    <div class="reader ${p.nsfw ? 'gate' : ''}" id="reader"></div>
+    <div>${left}</div>
     <aside>
       <div class="panel">
         <div class="row between">
@@ -266,16 +320,21 @@ async function work(my, id) {
           ${own || !p.author ? '' : `<button class="btn ${follow ? 'on' : ''}" data-action="follow" data-id="${esc(p.author_id)}">${follow ? 'A seguir' : 'Seguir'}</button>`}
         </div>
         <h1>${esc(p.title)}</h1>
-        <p class="muted">${esc(p.category)} · ${ago(p.created_at)}${p.edited_at ? ' · editada' : ''}</p>
+        <p class="muted">${esc(KINDS[p.kind] || 'Mangá')} · ${esc(p.category)} · ${ago(p.created_at)}${p.edited_at ? ' · editada' : ''}</p>
         ${p.description ? `<p class="desc">${esc(p.description)}</p>` : ''}
-        <p class="row tags">${(p.tags || []).map(t => `<a href="#/explorar?q=${encodeURIComponent(t)}">#${esc(t)}</a>`).join('')}</p>
+        <p class="row tags">${(p.genres || []).map(g => `<a class="btn" href="#/explorar?genre=${encodeURIComponent(g)}">${esc(g)}</a>`).join('')}${(p.tags || []).map(t => `<a href="#/explorar?q=${encodeURIComponent(t)}">#${esc(t)}</a>`).join('')}</p>
         <div class="row" style="margin-top:14px">
+          <button class="btn ${p.liked ? 'on' : ''}" data-action="like" aria-label="Gostar">♥ <span id="likeN">${p.like_count || 0}</span></button>
           <button class="btn ${saved.has(p.id) ? 'on' : ''}" data-action="save">${saved.has(p.id) ? 'Guardada' : 'Guardar'}</button>
           <button class="btn" data-action="share">Partilhar</button>
-          ${own ? '<button class="btn" data-action="edit">Editar</button><button class="btn danger" data-action="delete">Apagar</button>'
+          ${own ? '<button class="btn" data-action="edit" data-step="3">Editar</button><button class="btn danger" data-action="delete">Apagar</button>'
                 : '<button class="link" data-action="report">Denunciar</button>'}
         </div>
       </div>
+      ${p.for_sale ? `<div class="panel"><p class="muted">Esta obra está à venda</p><p class="price">${esc(p.price || 'Preço a combinar')}</p>
+        <button class="btn primary block" data-action="buy">${own ? 'Ver os meus dados de venda' : 'Comprar este mangá'}</button></div>` : ''}
+      ${own && p.for_sale ? `<div class="panel"><h3>Liberar leitura</h3><p class="muted">Depois de combinares e receberes o pagamento, escreve o nome de utilizador do comprador.</p>
+        <form id="accessForm" class="row" style="margin:10px 0"><input id="accessHandle" maxlength="20" placeholder="nome do comprador" aria-label="Nome do comprador" style="flex:1;min-width:0"><button class="btn primary">Liberar</button></form><div id="accessList"></div></div>` : ''}
       <div class="panel" id="ratingBox"></div>
       <div class="panel">
         <h3 id="commentTitle">Comentários</h3>
@@ -287,27 +346,167 @@ async function work(my, id) {
         <div id="comments"><p class="muted">A carregar…</p></div>
       </div>
     </aside></div>`;
-  paintReader(!p.nsfw);
   paintRating();
+  if (own && p.for_sale) await initAccess();
   $('#commentForm').onsubmit = sendComment;
   await loadComments();
 }
 
-function paintReader(show) {
-  const box = $('#reader');
-  box.classList.toggle('gate', !show);
-  box.innerHTML = show
-    ? `<button class="btn full" data-action="fullscreen">Ecrã inteiro</button>` +
-      (current.images || []).map((src, i) => `<img src="${esc(src)}" alt="${esc(current.title)}, página ${i + 1}" ${i > 1 ? 'loading="lazy"' : ''}>`).join('')
-    : '<p>Esta obra tem conteúdo sensível.</p><button class="btn" data-action="reveal">Mostrar</button>';
+async function loadAccess() {
+  const id = current.id;
+  const rows = must(await sb.from('access').select('user_id,user:profiles!access_user_id_fkey(handle)').eq('post_id', id));
+  const box = $('#accessList');
+  if (current.id !== id || !box) return;
+  box.innerHTML = rows.map(r => `<div class="access-row"><span>@${esc(r.user?.handle)}</span><button class="link danger" data-action="revoke" data-user="${esc(r.user_id)}">Retirar</button></div>`).join('')
+    || '<p class="muted">Ainda ninguém tem acesso.</p>';
+}
+async function initAccess() {
+  $('#accessForm').onsubmit = async (e) => {
+    e.preventDefault();
+    const name = $('#accessHandle').value.trim();
+    if (!name) return;
+    try {
+      const u = must(await sb.from('profiles').select('id,handle').ilike('handle', likeSafe(name)).maybeSingle());
+      if (!u) return toast('Não existe nenhum utilizador com esse nome.');
+      must(await sb.from('access').upsert({ post_id: current.id, user_id: u.id }, { onConflict: 'post_id,user_id' }));
+      $('#accessHandle').value = ''; toast(`Leitura liberada para @${u.handle}.`);
+      await loadAccess();
+    } catch (err) { fail(err); }
+  };
+  await loadAccess();
+}
+
+async function forSale(my) {
+  app.innerHTML = `<div class="head"><div><h2>À venda</h2><p class="muted">A Bédia não participa nos pagamentos. <button class="link" data-action="legal" data-doc="vendas">Lê antes de comprar.</button></p></div></div><div id="results"></div>`;
+  await list(my, $('#results'), () => posts().eq('for_sale', true).order('created_at', { ascending: false }),
+    empty('Nada à venda', 'Os artistas podem pôr as suas obras à venda ao publicar.'));
+}
+
+/* ---------- leitor ---------- */
+let observer = null, readerCleanup = null;
+
+/* mangá à venda: sem botão direito, sem imprimir, sem guardar, com marca de água e escondido se saíres da janela.
+   Nota: nenhum site consegue impedir 100% as capturas de ecrã do telemóvel; a marca de água com o teu nome identifica quem partilhar. */
+function guardReader() {
+  const root = $('#readerRoot'), box = $('#pages');
+  root.classList.add('protected');
+  const tile = `<svg xmlns='http://www.w3.org/2000/svg' width='300' height='220'><text x='20' y='120' transform='rotate(-25 150 110)' font-size='18' font-family='sans-serif' font-weight='700' fill='rgba(128,128,128,0.32)'>@${me?.handle || ''} · Bédia</text></svg>`;
+  box.classList.add('wmk');
+  box.style.setProperty('--wm', `url("data:image/svg+xml,${encodeURIComponent(tile)}")`);
+  const stop = (e) => e.preventDefault();
+  const hideBox = () => box.classList.add('hide'), showBox = () => box.classList.remove('hide');
+  const vis = () => document.hidden ? hideBox() : showBox();
+  const keys = (e) => {
+    const k = String(e.key).toLowerCase();
+    if ((e.ctrlKey || e.metaKey) && ['s', 'p', 'u', 'c'].includes(k)) e.preventDefault();
+    if (e.key === 'PrintScreen') { try { navigator.clipboard.writeText(' '); } catch (x) { /* ignora */ } hideBox(); setTimeout(showBox, 1500); }
+  };
+  root.addEventListener('contextmenu', stop); root.addEventListener('dragstart', stop);
+  document.addEventListener('keydown', keys); document.addEventListener('keyup', keys);
+  window.addEventListener('blur', hideBox); window.addEventListener('focus', showBox);
+  document.addEventListener('visibilitychange', vis);
+  readerCleanup = () => {
+    root.removeEventListener('contextmenu', stop); root.removeEventListener('dragstart', stop);
+    document.removeEventListener('keydown', keys); document.removeEventListener('keyup', keys);
+    window.removeEventListener('blur', hideBox); window.removeEventListener('focus', showBox);
+    document.removeEventListener('visibilitychange', vis);
+  };
+}
+
+async function read(my, id, _, number) {
+  const p = must(await posts().eq('id', id).maybeSingle());
+  if (my !== ticket) return;
+  if (!p) { location.hash = '#/'; return; }
+  if (p.for_sale && me?.id !== p.author_id) {
+    const ok = me && must(await sb.from('access').select('post_id').eq('post_id', id).eq('user_id', me.id).maybeSingle());
+    if (!ok) { location.hash = `#/obra/${id}`; return; }
+  }
+  const chapters = await chaptersOf(p);
+  if (my !== ticket) return;
+  const n = Math.min(Math.max(1, parseInt(number, 10) || 1), chapters.length);
+  const chapter = chapters[n - 1];
+  if (!chapter) { location.hash = `#/obra/${id}`; return; }
+  if (p.nsfw && !await ask('Conteúdo sensível', 'Esta obra foi marcada como sensível. Queres continuar?', 'Ler')) { location.hash = `#/obra/${id}`; return; }
+  if (my !== ticket) return;
+  document.title = `${chapter.title} · ${p.title}`;
+  const nav = () => `<div class="row">
+    ${n > 1 ? `<a class="btn" href="#/ler/${esc(id)}/${n - 1}">‹ Anterior</a>` : ''}
+    ${n < chapters.length ? `<a class="btn primary" href="#/ler/${esc(id)}/${n + 1}">Próximo ›</a>` : ''}</div>`;
+  app.innerHTML = `<div id="readerRoot">
+    <div class="reader-bar"><a class="btn" href="#/obra/${esc(id)}">← Capítulos</a><h2>${esc(p.title)} · ${esc(chapter.title)}</h2>
+      <div class="row"><button class="btn" data-action="zoom" data-d="-1" aria-label="Diminuir">−</button><button class="btn" data-action="zoom" data-d="1" aria-label="Aumentar">+</button>
+      <button class="btn" data-action="fullscreen">Ecrã inteiro</button></div></div>
+    <div class="pages" id="pages"><p>A abrir o capítulo…</p></div>
+    <div class="reader-bar" style="margin-top:12px"><span>Capítulo ${n} de ${chapters.length}</span>${nav()}</div>
+  </div>`;
+  if (p.for_sale) guardReader();
+  zoom = 1;
+  const box = $('#pages');
+  redraw = null;
+  if (chapter.kind !== 'pdf') {
+    box.innerHTML = `<div class="zoomable">${(chapter.images || []).map(safeUrl).filter(Boolean).map((src, i) => `<img src="${esc(src)}" alt="Página ${i + 1}" ${i > 1 ? 'loading="lazy"' : ''}>`).join('')}</div>`;
+    return;
+  }
+  const pdfUrl = safeUrl(chapter.pdf_url);
+  if (!pdfUrl) { box.innerHTML = '<p>Este PDF não está disponível.</p>'; return; }
+  try { await showPdf(my, box, pdfUrl); }
+  catch (e) { console.error(e); if (my === ticket) box.innerHTML = `<p>Não foi possível mostrar o PDF aqui.<br><br><a class="btn primary" href="${esc(pdfUrl)}" target="_blank" rel="noopener">Abrir o PDF</a></p>`; }
+}
+
+/* PDF desenhado à largura do ecrã; páginas altas são divididas em blocos para não perder nitidez */
+let zoom = 1, redraw = null;
+async function showPdf(my, box, url) {
+  const pdf = await openPdf({ url });
+  if (my !== ticket || !box.isConnected) return pdf.destroy();
+  const BLOCK = 1200;   // altura de cada bloco, em píxeis CSS
+  redraw = async () => {
+    observer?.disconnect();
+    const width = Math.min(1100, box.clientWidth) * zoom;
+    const ratio = Math.min(3, Math.max(2, window.devicePixelRatio || 1));
+    const holder = document.createElement('div');
+    observer = new IntersectionObserver(entries => entries.forEach(async ({ target, isIntersecting }) => {
+      if (!isIntersecting) { target.replaceChildren(); return; }
+      if (target.firstChild) return;
+      const canvas = document.createElement('canvas');
+      target.append(canvas);
+      const page = await pdf.getPage(+target.dataset.page);
+      const viewport = page.getViewport({ scale: width / page.getViewport({ scale: 1 }).width * ratio });
+      canvas.width = Math.round(viewport.width);
+      canvas.height = Math.max(1, Math.round(parseFloat(target.style.height) * ratio));
+      await page.render({ canvasContext: canvas.getContext('2d'), viewport, transform: [1, 0, 0, 1, 0, -(+target.dataset.top) * ratio] })
+        .promise.catch(() => {});
+    }), { rootMargin: '900px 0px' });
+    for (let n = 1; n <= pdf.numPages; n++) {
+      const size = (await pdf.getPage(n)).getViewport({ scale: 1 });
+      if (my !== ticket) return;
+      const height = size.height * width / size.width;
+      for (let top = 0; top < height; top += BLOCK) {
+        const sheet = document.createElement('div');
+        sheet.className = 'sheet';
+        sheet.dataset.page = n; sheet.dataset.top = top;
+        const last = top + BLOCK >= height;
+        sheet.style.cssText = `width:${width}px;height:${last ? height - top : BLOCK}px;${last ? '' : 'margin-bottom:0'}`;
+        holder.append(sheet);
+      }
+    }
+    box.replaceChildren(holder);
+    $$('.sheet', holder).forEach(el => observer.observe(el));
+  };
+  await redraw();
+}
+
+function setZoom(direction) {
+  zoom = Math.min(2.5, Math.max(.5, zoom + direction * .25));
+  const images = $('#pages .zoomable');
+  if (images) images.style.width = `${zoom * 100}%`;
+  else redraw?.().catch(fail);
 }
 
 function paintRating() {
   const p = current, own = me?.id === p.author_id, avg = Number(p.rating_avg) || 0;
-  const missing = MIN_VOTES - p.rating_count;
   const status = p.featured ? '<span class="seal">★ Está nos Destaques</span>'
-    : missing > 0 ? `<p class="muted">Faltam ${missing} voto(s) para poder entrar nos Destaques.</p>`
-    : `<p class="muted">Precisa de média ${MIN_AVG.toFixed(1)} para entrar nos Destaques.</p>`;
+    : !p.rating_count ? '<p class="muted">Sê o primeiro a avaliar.</p>'
+    : `<p class="muted">Obras com boa avaliação (média ${MIN_AVG.toFixed(1)} ou mais) entram nos Destaques.</p>`;
   $('#ratingBox').innerHTML = `
     <div class="score"><strong>${p.rating_count ? avg.toFixed(1) : '–'}</strong><div>${stars(p)}${status}</div></div>
     <p><b>${own ? 'Não podes avaliar a tua própria obra.' : myStars ? 'A tua avaliação' : 'Avalia esta obra'}</b></p>
@@ -437,6 +636,7 @@ function openAuth(mode = 'login', message = '') {
   const m = $('#authMascot'); m.hidden = false; m.src = img;
   $$('[data-for]', d).forEach(el => { el.hidden = !el.dataset.for.split(' ').includes(mode); });
   $('#authMsg').textContent = message;
+  showPassword(false);
   if (!d.open) d.showModal();
 }
 
@@ -447,14 +647,15 @@ $('#authForm').onsubmit = async (e) => {
   const say = (t) => { msg.textContent = t; };
   const redirect = location.origin + location.pathname;
   if (['login', 'signup', 'forgot'].includes(authMode) && !/^\S+@\S+\.\S+$/.test(email)) return say('Escreve um e-mail válido.');
-  if (['login', 'signup', 'newpass'].includes(authMode) && password.length < 6) return say('A senha precisa de 6 caracteres ou mais.');
+  if (['signup', 'newpass'].includes(authMode) && password.length < 8) return say('A senha precisa de 8 caracteres ou mais.');
+  if (authMode === 'login' && !password) return say('Escreve a senha.');
   if (authMode === 'signup' && !/^[A-Za-z0-9_.]{3,20}$/.test(handle)) return say('Nome: 3 a 20 letras sem acentos, números, _ ou .');
   button.disabled = true; say('');
   try {
     if (authMode === 'login') {
       const { error } = await sb.auth.signInWithPassword({ email, password });
       if (error) {
-        if (/confirm/i.test(error.message)) { pendingEmail = email; openAuth('code', 'Confirma primeiro o e-mail: usa o link ou o código que recebeste.'); }
+        if (/confirm/i.test(error.message)) { pendingEmail = email; openAuth('code', 'Enviámos um código para o teu e-mail. Escreve-o aqui para confirmar a conta.'); }
         else say('E-mail ou senha incorretos.');
       } else await enter();
     } else if (authMode === 'signup') {
@@ -463,7 +664,7 @@ $('#authForm').onsubmit = async (e) => {
       const { data, error } = await sb.auth.signUp({ email, password, options: { emailRedirectTo: redirect, data: { handle, color: colors[handle.length % colors.length] } } });
       if (error) return say(/already|registered/i.test(error.message) ? 'Esse e-mail já tem conta.' : 'Não foi possível criar a conta. Tenta mais tarde.');
       if (data.session) await enter();
-      else { pendingEmail = email; openAuth('code', 'Enviámos um e-mail. Abre o link ou escreve aqui o código.'); }
+      else { pendingEmail = email; openAuth('code', 'Enviámos um código para o teu e-mail. Escreve-o aqui para continuar.'); }
     } else if (authMode === 'code') {
       const { error } = await sb.auth.verifyOtp({ email: pendingEmail, token: f.code.value.trim(), type: 'signup' });
       if (error) say('Código errado ou expirado.'); else await enter();
@@ -486,173 +687,612 @@ async function enter() {
   await route();
 }
 
-/* ---------- publicar ---------- */
-let draft = [], editing = null, busy = false;
-$('#publishForm').category.innerHTML = CATEGORIES.map(c => `<option>${esc(c)}</option>`).join('');
+/* ---------- janelas próprias (nada de avisos do navegador) ---------- */
+function ask(title, text, ok = 'Confirmar') {
+  const d = $('#confirmDialog');
+  $('#confirmTitle').textContent = title;
+  $('#confirmText').textContent = text;
+  $('#confirmYes').textContent = ok;
+  d.returnValue = '';
+  d.showModal();
+  return new Promise(resolve => d.addEventListener('close', () => resolve(d.returnValue === 'yes'), { once: true }));
+}
 
-function openPublish(post = null) {
-  if (needLogin()) return;
-  if (busy) { $('#publishDialog').showModal(); return; }
-  const f = $('#publishForm'); f.reset();
-  editing = post; draft = [];
-  $('#publishTitle').textContent = post ? 'Editar obra' : 'Nova obra';
-  $('#publishSubmit').textContent = post ? 'Guardar alterações' : 'Publicar';
-  $('#filesBox').hidden = $('#termsBox').hidden = !!post;
-  $('#publishMsg').textContent = '';
-  if (post) {
-    f.elements.title.value = post.title; f.category.value = post.category; f.description.value = post.description || '';
-    f.tags.value = (post.tags || []).join(', '); f.nsfw.checked = !!post.nsfw;
+function showPassword(show) {
+  $('#password').type = show ? 'text' : 'password';
+  const b = $('[data-action=eye]');
+  b.setAttribute('aria-pressed', show);
+  b.setAttribute('aria-label', show ? 'Esconder a senha' : 'Mostrar a senha');
+}
+
+/* ---------- tema e menu ---------- */
+function setTheme(theme, save = true) {
+  document.documentElement.dataset.theme = theme;
+  const b = $('#themeBtn');
+  b.textContent = theme === 'dark' ? '☀️' : '🌙';
+  b.setAttribute('aria-label', theme === 'dark' ? 'Mudar para o modo claro' : 'Mudar para o modo escuro');
+  $('meta[name=theme-color]').content = theme === 'dark' ? '#1c1924' : '#fffdf8';
+  if (save) { try { localStorage.setItem('bedia:theme', theme); } catch (e) { /* sem armazenamento */ } paintMenu(); }
+}
+
+function paintMenu() {
+  const go = (hash, label) => `<button data-action="menu-go" data-hash="${esc(hash)}">${label}</button>`;
+  const dark = document.documentElement.dataset.theme === 'dark';
+  $('#menuNav').innerHTML = [
+    go('#/', 'Início'), go('#/destaques', '★ Destaques'), go('#/explorar', 'Explorar'), go('#/venda', 'À venda'),
+    go('#/seguindo', 'A seguir'), go('#/salvos', 'Guardados'),
+    me ? go('#/avisos', 'Notificações') + go('#/u/' + encodeURIComponent(me.handle), 'O meu perfil') + '<button data-action="edit-profile">Editar perfil</button>' : '',
+    `<button data-action="theme">${dark ? '☀️ Modo claro' : '🌙 Modo escuro'}</button>`,
+    '<button data-action="legal" data-doc="vendas">Compras e vendas</button>',
+    '<button data-action="legal" data-doc="suporte">Suporte</button>',
+    me ? '<button data-action="logout">Sair</button>' : '<button data-action="menu-login">Entrar</button>'
+  ].join('');
+}
+
+/* ---------- partilhar ---------- */
+function openShare() {
+  const url = location.href, u = encodeURIComponent(url), t = encodeURIComponent(`Vê “${current.title}” na Bédia`);
+  $('#shareUrl').value = url;
+  $('#shareLinks').innerHTML = [
+    ['WhatsApp', `https://wa.me/?text=${t}%20${u}`],
+    ['Facebook', `https://www.facebook.com/sharer/sharer.php?u=${u}`],
+    ['Telegram', `https://t.me/share/url?url=${u}&text=${t}`],
+    ['X', `https://twitter.com/intent/tweet?url=${u}&text=${t}`]
+  ].map(([name, href]) => `<a class="btn" href="${esc(href)}" target="_blank" rel="noopener noreferrer">${name}</a>`).join('');
+  $('#shareDialog').showModal();
+}
+
+async function copyLink() {
+  const input = $('#shareUrl');
+  try { await navigator.clipboard.writeText(input.value); }
+  catch (e) {
+    input.select();
+    if (!document.execCommand('copy')) return toast('Seleciona o link e copia.');
   }
-  paintThumbs();
-  $('#publishDialog').showModal();
+  $('#shareDialog').close();
+  toast('Link copiado.');
 }
 
-function paintThumbs() {
-  $('#thumbs').innerHTML = draft.map((src, i) => `<div class="thumb"><img src="${src}" alt="Página ${i + 1}">
-    <div><button type="button" data-action="cover" data-i="${i}" aria-label="Usar como capa">${i ? '☆' : '★'}</button>
-    <button type="button" data-action="remove-page" data-i="${i}" aria-label="Remover página">×</button></div></div>`).join('');
+/* ---------- comprar ---------- */
+function openBuy() {
+  if (needLogin()) return;
+  if (me.id === current.author_id) return showSale();
+  $('#buyBody').innerHTML = `<h2>Antes de comprar</h2>${DISCLAIMER()}
+    <label class="check"><input type="checkbox" id="buyOk"> Li e compreendi que a Bédia não se responsabiliza por esta compra.</label>
+    <p class="msg" id="buyMsg" role="alert"></p>
+    <button class="btn primary block" data-action="buy-accept">Ver dados de pagamento</button>`;
+  $('#buyDialog').showModal();
 }
 
-/* reduz uma imagem ou canvas para JPEG */
-function toJpeg(source, max) {
-  const scale = Math.min(1, max / Math.max(source.width, source.height));
-  const c = document.createElement('canvas');
-  c.width = Math.max(1, Math.round(source.width * scale));
-  c.height = Math.max(1, Math.round(source.height * scale));
-  const g = c.getContext('2d');
-  g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height);
-  g.drawImage(source, 0, 0, c.width, c.height);
-  return c.toDataURL('image/jpeg', 0.84);
+function waLink(contact) {
+  const t = String(contact).trim();
+  if (!/^\+?[\d\s]{9,}$/.test(t)) return '';
+  const d = t.replace(/\D/g, '');
+  return `<a class="btn primary block" href="https://wa.me/${d.length === 9 ? '244' + d : d}" target="_blank" rel="noopener noreferrer">Falar no WhatsApp</a>`;
 }
+
+async function showSale() {
+  const box = $('#buyOk');
+  if (box && !box.checked) { $('#buyMsg').textContent = 'Marca a caixa para continuar.'; return; }
+  const sale = must(await sb.from('sales').select('*').eq('post_id', current.id).maybeSingle());
+  if (!sale) return toast('O vendedor ainda não preencheu os dados.');
+  $('#buyBody').innerHTML = `<h2>${esc(current.title)}</h2><p class="price">${esc(current.price || 'Preço a combinar')}</p>
+    <b>O que recebes</b><p class="data">${esc(sale.offer)}</p>
+    <b>Pagamento</b><p class="data">${esc(sale.payment)}</p>
+    <b>Contacto do vendedor</b><p class="data">${esc(sale.contact)}</p>
+    <p class="notice">A Bédia não recebe este pagamento nem se responsabiliza pela entrega ou por reembolsos.</p>
+    ${waLink(sale.contact)}
+    <p class="muted" style="margin-top:10px">Depois de combinares e pagares, o vendedor liberará a tua leitura aqui no site.</p>`;
+  if (!$('#buyDialog').open) $('#buyDialog').showModal();
+}
+
+/* ---------- ficheiros e imagens ---------- */
 const loadImage = (src) => new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = no; i.src = src; });
 
-async function imageFile(file, max) {
-  const url = URL.createObjectURL(file);
-  try { return toJpeg(await loadImage(url), max); } finally { URL.revokeObjectURL(url); }
-}
-
+/* PDF.js: o "worker" é carregado por dentro (os navegadores bloqueiam workers de outro site) */
 let pdfLib;
-function loadPdf() {
+function loadPdfLib() {
   return pdfLib ||= new Promise((ok, no) => {
+    if (window.pdfjsLib) {   // já vem no index.html
+      window.pdfjsLib.GlobalWorkerOptions.workerSrc = new URL(PDFJS + 'pdf.worker.min.js', location.href).href;
+      return ok(window.pdfjsLib);
+    }
     const s = document.createElement('script');
     s.src = PDFJS + 'pdf.min.js';
-    s.onload = () => { window.pdfjsLib.GlobalWorkerOptions.workerSrc = PDFJS + 'pdf.worker.min.js'; ok(window.pdfjsLib); };
-    s.onerror = () => { pdfLib = null; no(new Error('pdf')); };
+    s.onload = () => {
+      window.pdfjsLib.GlobalWorkerOptions.workerSrc = new URL(PDFJS + 'pdf.worker.min.js', location.href).href;
+      ok(window.pdfjsLib);
+    };
+    s.onerror = () => { pdfLib = null; s.remove(); no(new Error('pdf')); };
     document.head.append(s);
   });
 }
+/* isEvalSupported: false impede que um PDF malicioso execute código */
+const openPdf = async (source) => (await loadPdfLib()).getDocument({ ...source, isEvalSupported: false }).promise;
 
-async function addFiles(files) {
-  if (busy) return;
-  const msg = $('#publishMsg'), button = $('#publishSubmit');
-  busy = true; button.disabled = true; msg.textContent = 'A preparar as páginas…';
-  const problems = [];
-  for (const file of files) {
-    if (draft.length >= MAX_PAGES) { problems.push(`Só cabem ${MAX_PAGES} páginas.`); break; }
-    try {
-      const isPdf = file.type === 'application/pdf' || /\.pdf$/i.test(file.name);
-      if (file.size > (isPdf ? 50 : 20) * 1048576) { problems.push(`${file.name} é grande demais.`); continue; }
-      if (!isPdf) { draft.push(await imageFile(file, 1600)); continue; }
-      const pdf = await (await loadPdf()).getDocument({ data: await file.arrayBuffer() }).promise;
-      for (let n = 1; n <= pdf.numPages && draft.length < MAX_PAGES; n++) {
-        msg.textContent = `A ler o PDF: página ${n} de ${pdf.numPages}`;
-        const page = await pdf.getPage(n);
-        const base = page.getViewport({ scale: 1 });
-        const viewport = page.getViewport({ scale: Math.min(2, 1400 / Math.max(base.width, base.height)) });
-        const canvas = document.createElement('canvas');
-        canvas.width = viewport.width; canvas.height = viewport.height;
-        await page.render({ canvasContext: canvas.getContext('2d'), viewport }).promise;
-        draft.push(toJpeg(canvas, 1400));
-      }
-      pdf.destroy();
-    } catch (e) { console.error(e); problems.push(`Não consegui ler ${file.name}.`); }
-    paintThumbs();
-  }
-  paintThumbs();
-  busy = false; button.disabled = false; msg.textContent = problems.join(' ');
+function canvasOf(width, height) {
+  const c = document.createElement('canvas');
+  c.width = Math.max(1, Math.round(width)); c.height = Math.max(1, Math.round(height));
+  const g = c.getContext('2d');
+  g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height);
+  return [c, g];
 }
 
+/* páginas de imagem: limita a largura e corta as tiras muito altas, sem as encolher */
+async function imagePages(file) {
+  const url = URL.createObjectURL(file);
+  try {
+    const img = await loadImage(url);
+    const scale = Math.min(1, 4000 / img.width), height = img.height * scale, pages = [];
+    for (let top = 0; top < height; top += 5000) {
+      const [c, g] = canvasOf(img.width * scale, Math.min(5000, height - top));
+      g.drawImage(img, 0, -top, c.width, height);
+      pages.push(c.toDataURL('image/jpeg', .96));
+    }
+    return pages;
+  } finally { URL.revokeObjectURL(url); }
+}
+
+/* ---------- ajustar foto / capa ---------- */
+let crop = null;
+function cropImage(source, width, height, title, round = false) {
+  const canvas = $('#cropCanvas');
+  canvas.width = width; canvas.height = height;
+  canvas.style.width = `${round ? 260 : 270}px`;
+  canvas.style.borderRadius = round ? '50%' : '8px';
+  $('#cropTitle').textContent = title;
+  $('#cropZoom').value = 1;
+  const base = Math.max(width / source.width, height / source.height);
+  crop = { source, base, zoom: 1, x: (width - source.width * base) / 2, y: (height - source.height * base) / 2 };
+  drawCrop();
+  $('#cropDialog').showModal();
+  return new Promise(resolve => { crop.resolve = resolve; });
+}
+
+function drawCrop() {
+  const canvas = $('#cropCanvas'), g = canvas.getContext('2d');
+  const w = crop.source.width * crop.base * crop.zoom, h = crop.source.height * crop.base * crop.zoom;
+  crop.x = Math.min(0, Math.max(canvas.width - w, crop.x));
+  crop.y = Math.min(0, Math.max(canvas.height - h, crop.y));
+  g.fillStyle = '#fff'; g.fillRect(0, 0, canvas.width, canvas.height);
+  g.drawImage(crop.source, crop.x, crop.y, w, h);
+}
+
+function finishCrop(ok) {
+  if (!crop) return;
+  const { resolve } = crop;
+  crop = null;
+  const result = ok ? $('#cropCanvas').toDataURL('image/jpeg', .92) : null;
+  $('#cropDialog').close();
+  resolve(result);
+}
+
+(function cropControls() {
+  const canvas = $('#cropCanvas');
+  let last = null;
+  canvas.onpointerdown = (e) => { last = e; canvas.setPointerCapture(e.pointerId); };
+  canvas.onpointerup = canvas.onpointercancel = () => { last = null; };
+  canvas.onpointermove = (e) => {
+    if (!last || !crop) return;
+    const k = canvas.width / canvas.clientWidth;
+    crop.x += (e.clientX - last.clientX) * k; crop.y += (e.clientY - last.clientY) * k;
+    last = e; drawCrop();
+  };
+  canvas.onkeydown = (e) => {
+    const move = { ArrowLeft: [-20, 0], ArrowRight: [20, 0], ArrowUp: [0, -20], ArrowDown: [0, 20] }[e.key];
+    if (!move || !crop) return;
+    e.preventDefault(); crop.x += move[0]; crop.y += move[1]; drawCrop();
+  };
+  $('#cropZoom').oninput = (e) => {
+    if (!crop) return;
+    const zoom = +e.target.value, k = zoom / crop.zoom;
+    crop.x = canvas.width / 2 - (canvas.width / 2 - crop.x) * k;
+    crop.y = canvas.height / 2 - (canvas.height / 2 - crop.y) * k;
+    crop.zoom = zoom; drawCrop();
+  };
+  $('#cropDialog').addEventListener('cancel', (e) => { e.preventDefault(); finishCrop(false); });
+})();
+
+async function pickAndCrop(file, width, height, title, round) {
+  let source, url;
+  try {
+    if (file.type === 'application/pdf' || /\.pdf$/i.test(file.name)) {
+      const pdf = await openPdf({ data: await file.arrayBuffer() });
+      const page = await pdf.getPage(1), size = page.getViewport({ scale: 1 });
+      const viewport = page.getViewport({ scale: Math.min(3, 1400 / size.width) });
+      // nas páginas muito altas basta a parte de cima
+      const [c, g] = canvasOf(viewport.width, Math.min(viewport.height, 2400));
+      await page.render({ canvasContext: g, viewport }).promise;
+      pdf.destroy();
+      source = c;
+    } else {
+      url = URL.createObjectURL(file);
+      source = await loadImage(url);
+    }
+    return await cropImage(source, width, height, title, round);
+  } finally { if (url) URL.revokeObjectURL(url); }
+}
+
+/* ---------- envio e remoção ---------- */
+/* converte "data:image/jpeg;base64,..." em ficheiro sem usar fetch */
+function blobOf(dataUrl) {
+  const [head, b64] = dataUrl.split(',');
+  const type = /:(.*?);/.exec(head)?.[1] || 'image/jpeg';
+  const bin = atob(b64), bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return new Blob([bytes], { type });
+}
+async function upload(path, body, type = 'image/jpeg') {
+  const blob = typeof body === 'string' ? blobOf(body) : body;
+  must(await sb.storage.from(BUCKET).upload(path, blob, { contentType: type, upsert: true, cacheControl: '31536000' }));
+  return sb.storage.from(BUCKET).getPublicUrl(path).data.publicUrl;
+}
 const pathOf = (url) => {
   const m = String(url || '').split(`/object/public/${BUCKET}/`)[1];
   return m ? decodeURIComponent(m.split('?')[0]) : null;
 };
-async function upload(path, dataUrl) {
-  const blob = await (await fetch(dataUrl)).blob();
-  must(await sb.storage.from(BUCKET).upload(path, blob, { contentType: 'image/jpeg', cacheControl: '31536000' }));
-  return sb.storage.from(BUCKET).getPublicUrl(path).data.publicUrl;
+async function removeFiles(paths) {
+  for (let i = 0; i < paths.length; i += 100) must(await sb.storage.from(BUCKET).remove(paths.slice(i, i + 100)));
+}
+async function removeFolder(folder) {
+  const paths = [];
+  const walk = async (dir) => {
+    for (const f of must(await sb.storage.from(BUCKET).list(dir, { limit: 1000 }))) {
+      if (f.id) paths.push(`${dir}/${f.name}`); else await walk(`${dir}/${f.name}`);
+    }
+  };
+  await walk(folder);
+  await removeFiles(paths);
 }
 
-$('#publishForm').onsubmit = async (e) => {
+/* ---------- publicar (tipo e capa → capítulos/imagens → detalhes) ---------- */
+let step = 1, editing = null, busy = false, cover = null, chapters = [], removed = [];
+const publishForm = $('#publishForm');
+$('#genreList').innerHTML = GENRES.map(g => `<label class="g"><input type="checkbox" name="genre" value="${esc(g)}"><span>${esc(g)}</span></label>`).join('');
+$('#genreList').addEventListener('change', (e) => { if ($$('#genreList input:checked').length > 5) { e.target.checked = false; say('Escolhe no máximo 5 géneros.'); } });
+publishForm.elements.category.innerHTML = CATEGORIES.map(c => `<option>${esc(c)}</option>`).join('');
+const say = (text) => { $('#publishMsg').textContent = text; };
+let kind = 'manga';
+const kindOf = () => kind;
+
+/* ajusta o formulário ao tipo: mangá tem capítulos (PDF ou imagens), arte só tem imagens */
+function applyKind() {
+  const art = kind !== 'manga';
+  $('#pdfBtn').hidden = art;
+  $('#step2Hint').textContent = art
+    ? 'Escolhe as fotos da tua arte. Podes juntar várias e ordenar com as setas.'
+    : 'Cada PDF é um capítulo. Também podes juntar imagens num capítulo. Usa as setas para ordenar.';
+  $('#imgBtnText').textContent = art ? '+ Escolher fotos' : '+ Capítulo com imagens';
+  $('#steps li:first-child').hidden = art;
+  $('#steps [data-step="2"]').textContent = art ? '1. Fotos' : '2. Capítulos';
+  $('#steps [data-step="3"]').textContent = art ? '2. Detalhes' : '3. Detalhes';
+  $('#forSale').closest('label').hidden = art;   // só mangás se vendem
+  if (art) { $('#forSale').checked = false; $('#saleBox').hidden = true; }
+}
+const firstStep = () => kind === 'manga' ? 1 : 2;
+function showPicker() {
+  $('#kindPick').hidden = false; publishForm.hidden = true; $('#steps').hidden = true;
+  $('#publishTitle').textContent = 'Nova obra';
+}
+function pickKind(k) {
+  kind = k; cover = null; chapters = [];
+  applyKind(); paintCover(); paintChapters();
+  $('#kindPick').hidden = true; publishForm.hidden = false; $('#steps').hidden = false;
+  showStep(firstStep());
+}
+
+async function openPublish(post = null, startAt = 1) {
+  if (needLogin()) return;
+  if (busy) { $('#publishDialog').showModal(); return; }
+  const f = publishForm.elements;
+  let sale = null, existing = [];
+  if (post) {
+    existing = post.chapters || await chaptersOf(post);
+    sale = must(await sb.from('sales').select('*').eq('post_id', post.id).maybeSingle());
+  }
+  publishForm.reset();
+  editing = post; removed = [];
+  cover = post ? { url: post.thumb || post.images?.[0] } : null;
+  chapters = existing.map(c => ({ ...c, id: c.legacy ? crypto.randomUUID() : c.id, saved: !c.legacy }));
+  if (post) {
+    kind = post.kind || 'manga';
+    f.title.value = post.title; f.category.value = post.category; f.description.value = post.description || '';
+    f.tags.value = (post.tags || []).join(', '); f.nsfw.checked = !!post.nsfw;
+    f.forSale.checked = !!post.for_sale; f.price.value = post.price || '';
+    f.offer.value = sale?.offer || ''; f.payment.value = sale?.payment || ''; f.contact.value = sale?.contact || '';
+    f.sellerTerms.checked = !!post.for_sale;
+  }
+  if (!post) kind = 'manga';
+  $$('#genreList input').forEach(i => { i.checked = (post?.genres || []).includes(i.value); });
+  applyKind();
+  $('#publishTitle').textContent = post ? 'Editar obra' : 'Nova obra';
+  $('#publishSubmit').textContent = post ? 'Guardar alterações' : 'Publicar';
+  $('#termsBox').hidden = !!post;
+  $('#saleBox').hidden = !f.forSale.checked;
+  paintCover(); paintChapters();
+  if (post) { $('#kindPick').hidden = true; publishForm.hidden = false; $('#steps').hidden = false; showStep(Math.max(startAt, firstStep())); }
+  else showPicker();
+  $('#publishDialog').showModal();
+}
+
+function showStep(n) {
+  step = n; say('');
+  $$('.step', publishForm).forEach(el => { el.hidden = +el.dataset.step !== n; });
+  $$('#steps button').forEach(b => b.classList.toggle('on', +b.dataset.step === n));
+  $('#backBtn').style.visibility = (n > firstStep() || !editing) ? 'visible' : 'hidden';
+  $('#nextBtn').hidden = n === 3;
+  $('#publishSubmit').hidden = n !== 3 && !editing;
+}
+
+function goStep(n) {
+  if (busy || n > 3) return;
+  if (n < firstStep()) { if (!editing) showPicker(); return; }
+  if (n > 1 && !cover && kindOf() === 'manga') { showStep(1); return say('Escolhe primeiro a capa.'); }
+  if (n > 2 && !chapters.length) { showStep(2); return say(kindOf() === 'manga' ? 'Adiciona pelo menos um capítulo.' : 'Adiciona pelo menos uma imagem.'); }
+  showStep(n);
+}
+
+function paintCover() {
+  $('#coverPreview').innerHTML = cover ? `<img src="${esc(safeUrl(cover.url) || cover.data || '')}" alt="Capa escolhida">` : 'Sem capa';
+}
+
+function paintChapters() {
+  const art = kindOf() !== 'manga';
+  $('#chapterList').innerHTML = chapters.map((c, i) => `<li><div>
+      <input data-chapter="${i}" value="${esc(c.title)}" maxlength="80" aria-label="Nome do grupo ${i + 1}">
+      <small>${c.kind === 'pdf' ? 'PDF' : `${(c.images || c.pages || []).length} imagem(ns)`}${c.name ? ' · ' + esc(c.name) : ''}</small></div>
+    <button type="button" class="icon" data-action="chapter-up" data-i="${i}" aria-label="Subir" ${i ? '' : 'disabled'}>↑</button>
+    <button type="button" class="icon" data-action="chapter-down" data-i="${i}" aria-label="Descer" ${i < chapters.length - 1 ? '' : 'disabled'}>↓</button>
+    <button type="button" class="icon" data-action="chapter-remove" data-i="${i}" aria-label="Remover">×</button></li>`).join('');
+  void art;
+}
+
+$('#chapterList').oninput = (e) => { const c = chapters[e.target.dataset.chapter]; if (c) c.title = e.target.value; };
+function moveChapter(i, d) {
+  if (busy) return;
+  [chapters[i], chapters[i + d]] = [chapters[i + d], chapters[i]];
+  // os nomes automáticos acompanham a nova ordem
+  chapters.forEach((c, k) => { if (/^Capítulo \d+$/.test(c.title)) c.title = `Capítulo ${k + 1}`; });
+  paintChapters();
+}
+async function removeChapter(i) {
+  if (busy) return;
+  const c = chapters[i];
+  if (c.saved && !await ask('Remover?', `“${c.title}” será apagado quando guardares.`, 'Remover')) return;
+  chapters.splice(chapters.indexOf(c), 1);
+  if (c.saved) removed.push(c);
+  paintChapters();
+}
+
+async function prepare(task) {
+  if (busy) return;
+  busy = true; $('#publishSubmit').disabled = true; say('A preparar…');
+  try { say(await task() || ''); }
+  catch (e) { console.error(e); say('Não consegui ler o ficheiro (' + (e?.message || 'erro') + ').'); }
+  busy = false; $('#publishSubmit').disabled = false;
+}
+
+$('#coverInput').onchange = (e) => {
+  const file = e.target.files[0]; e.target.value = '';
+  if (file) prepare(async () => {
+    const data = await pickAndCrop(file, 750, 1000, 'Ajustar a capa');
+    if (data) { cover = { data }; paintCover(); }
+  });
+};
+
+const nextTitle = () => kindOf() === 'manga' ? `Capítulo ${chapters.length + 1}` : `Imagens ${chapters.length + 1}`;
+
+/* PDFs grandes: redesenha as páginas com boa qualidade e volta a montar um PDF mais pequeno */
+async function shrinkPdf(file) {
+  if (file.size < 10 * 1048576 || !window.PDFLib) return file;   // os pequenos ficam como estão
+  const pdf = await openPdf({ data: await file.arrayBuffer() });
+  try {
+    // PDF com texto verdadeiro: não mexe (para não o transformar em imagem)
+    let letters = 0;
+    for (let n = 1; n <= Math.min(3, pdf.numPages); n++) {
+      const t = await (await pdf.getPage(n)).getTextContent();
+      letters += t.items.reduce((a, i) => a + (i.str || '').length, 0);
+    }
+    if (letters > 200) return file;
+    const out = await PDFLib.PDFDocument.create();
+    for (let n = 1; n <= pdf.numPages; n++) {
+      say(`A reduzir ${file.name}: página ${n} de ${pdf.numPages}…`);
+      const page = await pdf.getPage(n);
+      const base = page.getViewport({ scale: 1 });
+      const k = Math.min(4, 2000 / base.width);
+      let vp = page.getViewport({ scale: k });
+      if (vp.height > 10000) vp = page.getViewport({ scale: k * 10000 / vp.height });
+      const [c, g] = canvasOf(vp.width, vp.height);
+      await page.render({ canvasContext: g, viewport: vp }).promise;
+      const jpg = await new Promise(r => c.toBlob(r, 'image/jpeg', .88));
+      const img = await out.embedJpg(await jpg.arrayBuffer());
+      out.addPage([base.width, base.height]).drawImage(img, { x: 0, y: 0, width: base.width, height: base.height });
+      c.width = c.height = 0; page.cleanup();
+    }
+    const bytes = await out.save();
+    return bytes.length < file.size * .9 ? new Blob([bytes], { type: 'application/pdf' }) : file;
+  } finally { pdf.destroy(); }
+}
+
+$('#pdfInput').onchange = (e) => {
+  const files = [...e.target.files].sort((a, b) => a.name.localeCompare(b.name, 'pt', { numeric: true })); e.target.value = '';
+  prepare(async () => {
+    const problems = [];
+    for (const file of files) {
+      if (file.size > MAX_PDF_MB * 1048576) { problems.push(`${file.name} passa dos ${MAX_PDF_MB} MB.`); continue; }
+      try {
+        const head = new Uint8Array(await file.slice(0, 5).arrayBuffer());
+        if (String.fromCharCode(...head) !== '%PDF-') throw new Error('não é um PDF');
+        let use = file;
+        try { use = await shrinkPdf(file); }
+        catch (err) { console.error(err); problems.push(`${file.name}: enviado sem reduzir (${err?.message || 'erro'}).`); }
+        const info = use !== file ? ` · reduzido de ${(file.size / 1048576).toFixed(1)} para ${(use.size / 1048576).toFixed(1)} MB` : '';
+        chapters.push({ id: crypto.randomUUID(), kind: 'pdf', title: nextTitle(), name: file.name + info, file: use });
+        paintChapters();
+      } catch (err) { console.error(err); problems.push(`Não consegui abrir ${file.name}.`); }
+    }
+    return problems.join(' ');
+  });
+};
+
+$('#imagesInput').onchange = (e) => {
+  const files = [...e.target.files].sort((a, b) => a.name.localeCompare(b.name, 'pt', { numeric: true })); e.target.value = '';
+  if (files.length) prepare(async () => {
+    if (files.length > MAX_IMAGES) return `Cada grupo aceita até ${MAX_IMAGES} imagens.`;
+    const pages = [];
+    for (const file of files) pages.push(...await imagePages(file));
+    chapters.push({ id: crypto.randomUUID(), kind: 'images', title: nextTitle(), pages });
+    paintChapters();
+  });
+};
+
+publishForm.elements.price.inputMode = 'numeric';
+publishForm.elements.price.addEventListener('input', (e) => {
+  const d = e.target.value.replace(/\D/g, '').replace(/^0+/, '').slice(0, 12);
+  e.target.value = d ? d.replace(/\B(?=(\d{3})+(?!\d))/g, ' ') + ' Kz' : '';
+  if (d) e.target.setSelectionRange(e.target.value.length - 3, e.target.value.length - 3);
+});
+$('#forSale').onchange = (e) => { $('#saleBox').hidden = !e.target.checked; };
+
+publishForm.onsubmit = async (e) => {
   e.preventDefault();
   if (busy) return;
-  const f = e.target, msg = $('#publishMsg'), button = $('#publishSubmit');
+  if (step < 3 && !editing) return goStep(step + 1);
+  const art = kindOf() !== 'manga';
+  const f = publishForm.elements;
+  const stop = (text) => { showStep(3); say(text); };
+  if (!chapters.length) { showStep(2); return say(art ? 'Adiciona pelo menos uma imagem.' : 'Adiciona pelo menos um capítulo.'); }
+  if (art && chapters.some(c => c.kind === 'pdf')) { showStep(2); return say('Arte só aceita imagens. Remove os PDF ou escolhe “Mangá”.'); }
+  if (!cover) {
+    if (art) {   // sem capa escolhida: usa a primeira imagem
+      const first = chapters[0].pages?.[0] || chapters[0].images?.[0];
+      cover = String(first).startsWith('data:') ? { data: first } : { url: first };
+    } else { showStep(1); return say('Escolhe primeiro a capa.'); }
+  }
+  const sell = kindOf() === 'manga' && f.forSale.checked;
   const meta = {
-    title: f.elements.title.value.trim(), category: f.category.value, description: f.description.value.trim(), nsfw: f.nsfw.checked,
-    tags: [...new Set(f.tags.value.split(',').map(t => t.trim().replace(/^#/, '').toLowerCase()).filter(Boolean))].slice(0, 8)
+    kind: kindOf(),
+    genres: $$('#genreList input:checked').map(i => i.value),
+    title: f.title.value.trim(), category: f.category.value, description: f.description.value.trim(), nsfw: f.nsfw.checked,
+    tags: [...new Set(f.tags.value.split(',').map(t => t.trim().replace(/^#/, '').toLowerCase()).filter(Boolean))].slice(0, 8),
+    for_sale: sell, price: sell ? f.price.value.trim() : null
   };
-  if (!meta.title) return msg.textContent = 'Falta o título.';
-  if (!editing && !draft.length) return msg.textContent = 'Escolhe pelo menos uma página.';
-  if (!editing && !f.terms.checked) return msg.textContent = 'Tens de aceitar os Termos.';
-  busy = true; button.disabled = true;
-  const done = [];
+  const sale = { offer: f.offer.value.trim(), payment: f.payment.value.trim(), contact: f.contact.value.trim() };
+  if (!meta.title) return stop('Falta o título.');
+  if (chapters.some(c => !c.title.trim())) { showStep(2); return say('Há um item sem nome.'); }
+  if (meta.for_sale && !(meta.price && sale.offer && sale.payment && sale.contact)) return stop('Preenche o preço, o que vendes, o pagamento e o contacto.');
+  if (meta.for_sale && !f.sellerTerms.checked) return stop('Aceita as regras de venda.');
+  if (!editing && !f.terms.checked) return stop('Tens de aceitar os Termos.');
+
+  busy = true; $('#publishSubmit').disabled = true;
+  const id = editing?.id || crypto.randomUUID(), base = `${me.id}/${id}`;
+  let created = false;
   try {
-    let id = editing?.id;
-    if (editing) {
-      must(await sb.from('posts').update({ ...meta, edited_at: new Date().toISOString() }).eq('id', id));
-    } else {
-      id = crypto.randomUUID();
-      const base = `${me.id}/${id}`, images = [];
-      for (let i = 0; i < draft.length; i++) {
-        msg.textContent = `A enviar página ${i + 1} de ${draft.length}…`;
-        images.push(await upload(`${base}/${i}.jpg`, draft[i]));
-        done.push(`${base}/${i}.jpg`);
+    // 1) enviar ficheiros
+    for (let i = 0; i < chapters.length; i++) {
+      const c = chapters[i];
+      say(`A enviar ${i + 1} de ${chapters.length}…`);
+      if (c.file && !c.pdf_url) c.pdf_url = await upload(`${base}/${c.id}.pdf`, c.file, 'application/pdf');
+      if (c.pages && !c.images?.length) {
+        const urls = new Array(c.pages.length);
+        for (let k = 0; k < c.pages.length; k += 4) {
+          await Promise.all(c.pages.slice(k, k + 4).map((pg, j) =>
+            upload(`${base}/${c.id}-${k + j}.jpg`, pg).then(u => { urls[k + j] = u; })));
+          say(`A enviar ${i + 1} de ${chapters.length}: ${Math.min(k + 4, c.pages.length)}/${c.pages.length}…`);
+        }
+        c.images = urls;
       }
-      const thumb = await upload(`${base}/thumb.jpg`, toJpeg(await loadImage(draft[0]), 600));
-      done.push(`${base}/thumb.jpg`);
-      must(await sb.from('posts').insert({ id, author_id: me.id, ...meta, images, thumb }));
     }
+    const thumb = cover.data ? await upload(`${base}/capa-${Date.now()}.jpg`, cover.data) : null;
+    // 2) gravar os dados
+    say('A guardar…');
+    if (editing) {
+      must(await sb.from('posts').update({ ...meta, ...(thumb && { thumb }), edited_at: new Date().toISOString() }).eq('id', id));
+    } else {
+      must(await sb.from('posts').insert({ id, author_id: me.id, ...meta, images: [], thumb }));
+      created = true;
+    }
+    for (let i = 0; i < chapters.length; i++) {
+      const c = chapters[i], row = { position: i, title: c.title.trim() };
+      if (c.saved) must(await sb.from('chapters').update(row).eq('id', c.id));
+      else {
+        must(await sb.from('chapters').insert({ id: c.id, post_id: id, ...row, kind: c.kind, pdf_url: c.pdf_url || null, images: c.images || [] }));
+        c.saved = true;
+      }
+    }
+    if (meta.for_sale) must(await sb.from('sales').upsert({ post_id: id, ...sale, updated_at: new Date().toISOString() }, { onConflict: 'post_id' }));
+    else if (editing) must(await sb.from('sales').delete().eq('post_id', id));
+    for (const c of removed) {
+      must(await sb.from('chapters').delete().eq('id', c.id));
+      // as imagens das obras antigas podem ser também a capa
+      const keep = editing?.thumb;
+      await removeFiles([c.pdf_url, ...(c.images || [])].filter(u => u && u !== keep).map(pathOf).filter(Boolean)).catch(console.error);
+    }
+    if (thumb && pathOf(editing?.thumb)) await removeFiles([pathOf(editing.thumb)]).catch(console.error);
     $('#publishDialog').close();
     toast(editing ? 'Obra atualizada.' : 'Obra publicada!');
-    draft = [];
+    chapters = []; removed = [];
     if (location.hash === `#/obra/${id}`) await route(); else location.hash = `#/obra/${id}`;
   } catch (err) {
     console.error(err);
-    if (done.length) await sb.storage.from(BUCKET).remove(done);
-    msg.textContent = 'Não foi possível guardar. Verifica a ligação e tenta de novo.';
+    if (created) {
+      await sb.from('posts').delete().eq('id', id);
+      chapters.forEach(c => { c.saved = false; delete c.pdf_url; if (c.pages) delete c.images; });
+    }
+    if (!editing) await removeFolder(base).catch(console.error);
+    if (!editing) chapters.forEach(c => { delete c.pdf_url; if (c.pages) delete c.images; });
+    say('Não foi possível guardar: ' + (err?.message || 'erro desconhecido'));
   }
-  busy = false; button.disabled = false;
+  busy = false; $('#publishSubmit').disabled = false;
 };
 
-$('#files').onchange = (e) => { const files = [...e.target.files]; e.target.value = ''; addFiles(files); };
-const drop = $('#drop');
-['dragover', 'dragleave', 'drop'].forEach(type => drop.addEventListener(type, (e) => {
-  e.preventDefault();
-  drop.classList.toggle('over', type === 'dragover');
-  if (type === 'drop') addFiles([...e.dataTransfer.files]);
-}));
+/* ---------- editar perfil ---------- */
+const COLORS = ['#e63b2e', '#2746c7', '#0f8a6a', '#8b3fd1', '#d9480f', '#c2255c'];
+let newAvatar, newColor;   // newAvatar: undefined = igual, null = remover
 
-/* ---------- editar perfil e denúncias ---------- */
+function paintAvatarPreview() {
+  const url = newAvatar === undefined ? me.avatar_url : newAvatar;
+  const shown = typeof url === 'string' && url.startsWith('data:') ? `<img class="avatar big" src="${esc(url)}" alt="">` : avatar({ handle: me.handle, color: newColor, avatar_url: url }, 'big');
+  $('#avatarPreview').innerHTML = shown;
+}
+function paintSwatches() {
+  $('#swatches').innerHTML = COLORS.map(c => `<button type="button" data-action="swatch" data-color="${c}" style="background:${c}" aria-label="Cor ${c}" aria-pressed="${c === newColor}"></button>`).join('');
+}
+
 function openProfile() {
+  if (needLogin()) return;
+  $('#menuDialog').close();
   const f = $('#profileForm'); f.reset();
-  f.color.value = /^#[0-9a-f]{6}$/i.test(me.color) ? me.color : '#e63b2e';
-  f.bio.value = me.bio || ''; f.link.value = me.link || '';
+  newAvatar = undefined;
+  newColor = /^#[0-9a-f]{6}$/i.test(me.color) ? me.color : COLORS[0];
+  f.elements.bio.value = me.bio || ''; f.elements.link.value = me.link || '';
   $('#profileMsg').textContent = '';
+  paintAvatarPreview(); paintSwatches();
   $('#profileDialog').showModal();
 }
 
+$('#avatarInput').onchange = async (e) => {
+  const file = e.target.files[0]; e.target.value = '';
+  if (!file) return;
+  try {
+    const data = await pickAndCrop(file, 400, 400, 'Ajustar a foto', true);
+    if (data) { newAvatar = data; paintAvatarPreview(); $('#profileMsg').textContent = ''; }
+  } catch (err) { console.error(err); $('#profileMsg').textContent = 'Não consegui ler essa imagem.'; }
+};
+
 $('#profileForm').onsubmit = async (e) => {
   e.preventDefault();
-  const f = e.target, button = $('button', f), msg = $('#profileMsg');
-  const link = f.link.value.trim();
+  const f = e.target, button = $('button.block', f), msg = $('#profileMsg');
+  const link = f.elements.link.value.trim();
   if (link && !/^https?:\/\//i.test(link)) return msg.textContent = 'O link tem de começar por https://';
   button.disabled = true;
   try {
-    const patch = { bio: f.bio.value.trim(), link, color: f.color.value };
-    const file = f.avatar.files[0];
-    if (file) patch.avatar_url = await upload(`${me.id}/avatar-${Date.now()}.jpg`, await imageFile(file, 400));
-    else if (f.noAvatar.checked) patch.avatar_url = null;
+    const patch = { bio: f.elements.bio.value.trim(), link, color: newColor };
+    if (newAvatar) patch.avatar_url = await upload(`${me.id}/avatar-${Date.now()}.jpg`, newAvatar);
+    else if (newAvatar === null) patch.avatar_url = null;
+    const old = pathOf(me.avatar_url);
     must(await sb.from('profiles').update(patch).eq('id', me.id));
-    if ('avatar_url' in patch && pathOf(me.avatar_url)) await sb.storage.from(BUCKET).remove([pathOf(me.avatar_url)]);
+    if ('avatar_url' in patch && old) await removeFiles([old]).catch(console.error);
     $('#profileDialog').close();
     await loadSession(); await route(); toast('Perfil atualizado.');
   } catch (err) { console.error(err); msg.textContent = 'Não foi possível guardar.'; }
@@ -669,31 +1309,36 @@ $('#reportForm').onsubmit = async (e) => {
 };
 
 async function deleteAccount() {
-  if (!confirm('Apagar a tua conta, obras e comentários? Não há como voltar atrás.')) return;
-  const bucket = sb.storage.from(BUCKET), paths = [];
-  const walk = async (dir) => {
-    for (const f of must(await bucket.list(dir, { limit: 1000 }))) {
-      if (f.id) paths.push(`${dir}/${f.name}`); else await walk(`${dir}/${f.name}`);
-    }
-  };
-  await walk(me.id);
-  for (let i = 0; i < paths.length; i += 100) must(await bucket.remove(paths.slice(i, i + 100)));
+  if (!await ask('Apagar a conta?', 'As tuas obras e comentários serão apagados. Não há como voltar atrás.', 'Apagar conta')) return;
+  await removeFolder(me.id);
   must(await sb.rpc('delete_me'));
   await sb.auth.signOut({ scope: 'local' });
   $('#profileDialog').close();
   await loadSession(); location.hash = '#/'; await route(); toast('Conta apagada.');
 }
 
+const DISCLAIMER = () => `
+  <p>A Bédia apenas mostra o anúncio. O negócio é feito diretamente entre o comprador e o vendedor. A Bédia:</p>
+  <p>• <b>não recebe, não guarda e não transfere dinheiro</b>, nem cobra comissão;<br>
+  • <b>não confirma a identidade</b> do vendedor nem se as coordenadas bancárias são dele;<br>
+  • <b>não garante</b> a entrega, os prazos, a qualidade, a autenticidade ou o direito de vender a obra;<br>
+  • <b>não faz reembolsos</b> nem responde por perdas, burlas ou desacordos entre as partes.</p>
+  <p><b>Antes de pagar:</b> fala com o vendedor, confirma que o nome do titular da conta é o dele, combina por escrito o que vais receber e guarda o comprovativo. Nunca envies senhas, PIN ou códigos recebidos por SMS. Se suspeitares de burla, denuncia a obra e contacta o teu banco e as autoridades.</p>`;
+
 const LEGAL = {
   termos: `<h2>Termos de Uso</h2>
-    <p><b>1. A tua arte é tua.</b> Publica só o que criaste ou tens autorização para partilhar.</p>
+    <p><b>1. A tua arte é tua.</b> Publica só o que criaste ou tens autorização para partilhar. Fã arte deve ser marcada como tal.</p>
     <p><b>2. Respeito.</b> Não é permitido ódio, assédio, ameaças, conteúdo ilegal ou que envolva menores de forma imprópria.</p>
     <p><b>3. Conteúdo sensível.</b> Nudez ou violência explícita têm de ser marcadas.</p>
     <p><b>4. Direitos.</b> Manténs os direitos sobre a tua arte e autorizas o Bédia a exibi-la.</p>
-    <p><b>5. Avaliações.</b> Não é permitido criar contas falsas para votar.</p>`,
+    <p><b>5. Avaliações.</b> Não é permitido criar contas falsas para votar.</p>
+    <p><b>6. Vendas.</b> Aplicam-se as regras de “Compras e vendas”.</p>`,
+  vendas: `<h2>Compras e vendas</h2>${DISCLAIMER()}
+    <p><b>Para quem vende:</b> só podes vender obras tuas ou que tens autorização para vender. Tens de entregar o que anunciaste, pelo preço anunciado, e és responsável por impostos e obrigações legais da venda. Anúncios falsos levam à remoção da obra e da conta.</p>`,
   privacidade: `<h2>Privacidade</h2>
     <p>Guardamos o nome de utilizador, e-mail, bio, foto, obras, avaliações e comentários, para o site funcionar.</p>
-    <p>Não vendemos dados. O e-mail não é mostrado a outras pessoas.</p>
+    <p>Não vendemos dados. O e-mail de registo não é mostrado a outras pessoas.</p>
+    <p>Se puseres uma obra à venda, o preço fica público e as coordenadas de pagamento e o contacto ficam visíveis para quem tiver conta.</p>
     <p>Podes apagar as tuas obras e a tua conta quando quiseres.</p>`,
   suporte: `<h2>Suporte</h2><p>Escreve para <a class="link" href="mailto:${SUPPORT_EMAIL}">${SUPPORT_EMAIL}</a>.</p>`
 };
@@ -704,15 +1349,43 @@ const actions = {
   close: (el) => el.closest('dialog').close(),
   login: () => openAuth('login'),
   'auth-mode': (el) => openAuth(el.dataset.mode),
-  logout: async () => { await sb.auth.signOut(); await loadSession(); location.hash = '#/'; await route(); },
+  logout: async () => {
+    if (!await ask('Sair da conta?', 'Tens a certeza que queres sair da tua conta?', 'Sim, sair')) return;
+    $('#menuDialog').close();
+    await sb.auth.signOut(); await loadSession(); location.hash = '#/'; await route();
+  },
   publish: () => openPublish(),
-  edit: () => openPublish(current),
-  cover: (el) => { if (busy) return; draft.unshift(...draft.splice(+el.dataset.i, 1)); paintThumbs(); },
-  'remove-page': (el) => { if (busy) return; draft.splice(+el.dataset.i, 1); paintThumbs(); },
+  edit: (el) => openPublish(current, +el.dataset.step || 1),
+  step: (el) => goStep(+el.dataset.step),
+  next: () => goStep(step + 1),
+  back: () => goStep(step - 1),
+  'pick-kind': (el) => pickKind(el.dataset.kind),
+  'chapter-up': (el) => moveChapter(+el.dataset.i, -1),
+  'chapter-down': (el) => moveChapter(+el.dataset.i, 1),
+  'chapter-remove': (el) => removeChapter(+el.dataset.i),
+  eye: () => showPassword($('#password').type === 'password'),
+  theme: () => setTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark'),
+  menu: () => { paintMenu(); $('#menuDialog').showModal(); },
+  'menu-go': (el) => { $('#menuDialog').close(); if (location.hash === el.dataset.hash) return route(); location.hash = el.dataset.hash; },
+  'menu-login': () => { $('#menuDialog').close(); openAuth('login'); },
+  'confirm-yes': () => $('#confirmDialog').close('yes'),
+  'confirm-no': () => $('#confirmDialog').close(''),
+  'crop-ok': () => finishCrop(true),
+  'crop-cancel': () => finishCrop(false),
+  'remove-avatar': () => { newAvatar = null; paintAvatarPreview(); },
+  swatch: (el) => { newColor = el.dataset.color; paintSwatches(); paintAvatarPreview(); },
+  zoom: (el) => setZoom(+el.dataset.d),
+  buy: () => openBuy(),
+  'buy-accept': () => showSale(),
+  copy: () => copyLink(),
   legal: (el) => { $('#infoBody').innerHTML = LEGAL[el.dataset.doc]; $('#infoDialog').showModal(); },
   reload: () => location.reload(),
-  reveal: () => paintReader(true),
-  fullscreen: () => document.fullscreenElement ? document.exitFullscreen() : $('#reader').requestFullscreen?.(),
+  fullscreen: (el) => {
+    const on = $('#readerRoot').classList.toggle('reading-full');
+    document.body.classList.toggle('no-scroll', on);
+    el.textContent = on ? 'Sair do ecrã inteiro' : 'Ecrã inteiro';
+    redraw && !$('#pages .zoomable') && redraw().catch(fail);
+  },
   rate: (el) => rate(+el.dataset.n),
   unrate: () => rate(0),
   reply: (el) => {
@@ -725,9 +1398,22 @@ const actions = {
   },
   'cancel-reply': () => { replyTo = null; $('#replying').hidden = true; },
   'del-comment': async (el) => {
-    if (!confirm('Apagar este comentário?')) return;
+    if (!await ask('Apagar comentário?', 'O comentário e as respostas serão apagados.', 'Apagar')) return;
     must(await sb.from('comments').delete().eq('id', el.dataset.id));
     await loadComments();
+  },
+  like: async (el) => {
+    if (needLogin()) return;
+    const id = current.id, on = !current.liked;
+    el.disabled = true;
+    const q = sb.from('likes');
+    must(on ? await q.insert({ post_id: id, user_id: me.id }) : await q.delete().eq('post_id', id).eq('user_id', me.id));
+    current.liked = on; current.like_count = Math.max(0, (current.like_count || 0) + (on ? 1 : -1));
+    el.classList.toggle('on', on); $('#likeN').textContent = current.like_count; el.disabled = false;
+  },
+  revoke: async (el) => {
+    must(await sb.from('access').delete().eq('post_id', current.id).eq('user_id', el.dataset.user));
+    await loadAccess();
   },
   save: async (el) => {
     if (needLogin()) return;
@@ -746,20 +1432,14 @@ const actions = {
     must(on ? await q.insert({ follower_id: me.id, followed_id: id }) : await q.delete().eq('follower_id', me.id).eq('followed_id', id));
     el.textContent = on ? 'A seguir' : 'Seguir'; el.classList.toggle('on', on); el.classList.remove('primary'); el.disabled = false;
   },
-  share: async () => {
-    const data = { title: current.title, url: location.href };
-    try {
-      if (navigator.share) await navigator.share(data);
-      else { await navigator.clipboard.writeText(data.url); toast('Link copiado.'); }
-    } catch (e) { /* partilha cancelada */ }
-  },
+  share: () => openShare(),
   report: () => { if (needLogin()) return; $('#reportMsg').textContent = ''; $('#reportDialog').showModal(); },
   delete: async () => {
-    if (!confirm(`Apagar “${current.title}”?`)) return;
-    const paths = [...(current.images || []), current.thumb].map(pathOf).filter(Boolean);
-    must(await sb.from('posts').delete().eq('id', current.id));
-    if (paths.length) await sb.storage.from(BUCKET).remove(paths);
-    saved.delete(current.id);
+    const post = current;
+    if (!await ask('Apagar obra?', `“${post.title}” e todo o conteúdo serão apagados.`, 'Apagar')) return;
+    must(await sb.from('posts').delete().eq('id', post.id));
+    await removeFolder(`${me.id}/${post.id}`).catch(console.error);
+    saved.delete(post.id);
     toast('Obra apagada.'); location.hash = '#/';
   },
   'edit-profile': () => openProfile(),
@@ -769,7 +1449,7 @@ const actions = {
 document.addEventListener('click', async (e) => {
   const el = e.target.closest('[data-action]');
   if (!el) return;
-  e.preventDefault();
+  if (el.tagName !== 'A') e.preventDefault();
   try { await actions[el.dataset.action]?.(el); }
   catch (err) { el.disabled = false; fail(err); }
 });
@@ -783,14 +1463,39 @@ $('#searchForm').onsubmit = (e) => {
 
 window.addEventListener('hashchange', () => {
   if (!location.hash.startsWith('#/')) return;
+  finishCrop(false);
   $$('dialog[open]').forEach(d => d.close());
   route();
 });
 
+/* Esc sai do ecrã inteiro; rodar o telemóvel redesenha o PDF */
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && !$('dialog[open]') && $('#readerRoot.reading-full')) $('[data-action=fullscreen]').click();
+});
+let resizeTimer, lastWidth = window.innerWidth;
+window.addEventListener('resize', () => {
+  clearTimeout(resizeTimer);
+  resizeTimer = setTimeout(() => {
+    if (window.innerWidth === lastWidth) return;
+    lastWidth = window.innerWidth;
+    if (redraw && $('#pages .sheet')) redraw().catch(fail);
+  }, 300);
+});
+
+['menuDialog', 'infoDialog', 'shareDialog', 'buyDialog'].forEach(id => $('#' + id).addEventListener('click', (e) => {
+  const d = e.currentTarget;
+  if (e.target !== d) return;
+  const r = d.getBoundingClientRect();
+  if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) d.close();
+}));
+
 (async function init() {
+  setTheme(document.documentElement.dataset.theme || 'light', false);
   if (sb) {
     sb.auth.onAuthStateChange((event) => { if (event === 'PASSWORD_RECOVERY') setTimeout(() => openAuth('newpass'), 0); });
     try { await loadSession(); } catch (e) { fail(e); }
+    // atualiza o contador de notificações sozinho
+    setInterval(() => { if (me && !document.hidden) paintAccount().catch(() => {}); }, 60000);
   }
   await route();
 })();

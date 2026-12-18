@@ -3,6 +3,8 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://cdn.jsdelivr.net https://cdnjs.cloudflare.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data: blob: https:; connect-src 'self' data: blob: https://xnrmfpuhktabeqlcraaw.supabase.co wss://xnrmfpuhktabeqlcraaw.supabase.co https://cdnjs.cloudflare.com; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'">
+  <meta name="referrer" content="strict-origin-when-cross-origin">
   <title>Bédia · Mangá e arte otaku</title>
   <meta name="description" content="Publica, lê e avalia mangás, ilustrações e personagens originais.">
   <meta property="og:title" content="Bédia · Mangá e arte otaku">
@@ -12,12 +14,14 @@
   <link rel="icon" href="bedia.JPG">
   <link href="https://fonts.googleapis.com/css2?family=Dela+Gothic+One&family=Nunito:wght@400;600;700;800&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="style.css">
+  <script src="theme.js"></script>
 </head>
 <body>
   <a class="skip" href="#app" data-action="skip">Saltar para o conteúdo</a>
 
   <header class="top">
     <div class="wrap top-row">
+      <button class="icon" data-action="menu" aria-label="Abrir menu">☰</button>
       <a class="logo" href="#/"><img src="bedia.JPG" alt="" onerror="this.remove()"><span>Bédia</span></a>
       <form class="search" id="searchForm" role="search">
         <input id="searchInput" type="search" placeholder="Procurar obras, artistas ou tags" aria-label="Procurar">
@@ -25,6 +29,7 @@
       </form>
       <div class="top-actions">
         <button class="btn primary" data-action="publish">+ Publicar</button>
+        <button class="icon" data-action="theme" id="themeBtn" aria-label="Mudar para o modo escuro"></button>
         <span id="account"></span>
       </div>
     </div>
@@ -32,6 +37,7 @@
       <a href="#/" data-tab="home">Início</a>
       <a href="#/destaques" data-tab="destaques">★ Destaques</a>
       <a href="#/explorar" data-tab="explorar">Explorar</a>
+      <a href="#/venda" data-tab="venda">À venda</a>
       <a href="#/seguindo" data-tab="seguindo">A seguir</a>
       <a href="#/salvos" data-tab="salvos">Guardados</a>
     </nav>
@@ -44,6 +50,7 @@
     <span>
       <button class="link" data-action="legal" data-doc="termos">Termos</button>
       <button class="link" data-action="legal" data-doc="privacidade">Privacidade</button>
+      <button class="link" data-action="legal" data-doc="vendas">Compras e vendas</button>
       <button class="link" data-action="legal" data-doc="suporte">Suporte</button>
     </span>
   </footer>
@@ -53,16 +60,22 @@
     <button class="x" data-action="close" aria-label="Fechar">×</button>
     <img class="mascot" id="authMascot" src="mascote1.png" alt="" onerror="this.hidden=true">
     <h2 id="authTitle">Entrar</h2>
-    <form id="authForm">
+    <form id="authForm" novalidate>
       <label data-for="signup">Nome de utilizador
         <input name="handle" autocomplete="username" maxlength="20" placeholder="3 a 20 letras, números, _ ou .">
       </label>
       <label data-for="login signup forgot">E-mail
         <input name="email" type="email" autocomplete="email">
       </label>
-      <label data-for="login signup newpass">Senha
-        <input name="password" type="password" autocomplete="current-password" minlength="6">
-      </label>
+      <div class="field" data-for="login signup newpass">
+        <label for="password">Senha</label>
+        <span class="pass">
+          <input id="password" name="password" type="password" autocomplete="current-password">
+          <button type="button" data-action="eye" aria-label="Mostrar a senha" aria-pressed="false">
+            <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/><path class="slash" d="M3 3l18 18"/></svg>
+          </button>
+        </span>
+      </div>
       <label data-for="code">Código recebido por e-mail
         <input name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="10">
       </label>
@@ -76,29 +89,69 @@
     </p>
   </dialog>
 
-  <!-- PUBLICAR / EDITAR -->
+  <!-- PUBLICAR / EDITAR (3 passos) -->
   <dialog id="publishDialog" class="wide">
     <button class="x" data-action="close" aria-label="Fechar">×</button>
     <h2 id="publishTitle">Nova obra</h2>
-    <form id="publishForm">
-      <div id="filesBox">
-        <label class="drop" id="drop">
-          <input type="file" id="files" accept="image/*,application/pdf" multiple>
-          <b>Escolhe imagens ou um PDF</b>
-          <small>Até 80 páginas. A primeira é a capa: toca em ★ para mudar.</small>
-        </label>
-        <div class="thumbs" id="thumbs"></div>
+    <div id="kindPick" class="kind-pick" hidden>
+      <p class="muted">Escolhe o que vais publicar:</p>
+      <div class="types">
+        <button type="button" class="type" data-action="pick-kind" data-kind="manga"><b>Mangá</b><small>Com capa e capítulos em PDF ou imagens</small></button>
+        <button type="button" class="type" data-action="pick-kind" data-kind="fanart"><b>Fã arte</b><small>Só fotos do teu desenho de uma obra que já existe</small></button>
+        <button type="button" class="type" data-action="pick-kind" data-kind="art"><b>Arte própria</b><small>Só fotos das tuas personagens e ilustrações</small></button>
       </div>
-      <label>Título <input name="title" maxlength="80" required></label>
-      <div class="two">
-        <label>Categoria <select name="category"></select></label>
-        <label>Tags <input name="tags" maxlength="120" placeholder="shounen, ação, oc"></label>
-      </div>
-      <label>Sinopse <textarea name="description" rows="3" maxlength="1000"></textarea></label>
-      <label class="check"><input type="checkbox" name="nsfw"> Conteúdo sensível (a capa aparece desfocada)</label>
-      <label class="check" id="termsBox"><input type="checkbox" name="terms"> A arte é minha ou tenho autorização, e aceito os <button type="button" class="link" data-action="legal" data-doc="termos">Termos</button>.</label>
+    </div>
+    <ol class="steps" id="steps">
+      <li><button type="button" data-action="step" data-step="1">1. Capa</button></li>
+      <li><button type="button" data-action="step" data-step="2">2. Capítulos</button></li>
+      <li><button type="button" data-action="step" data-step="3">3. Detalhes</button></li>
+    </ol>
+    <form id="publishForm" novalidate>
+      <section class="step" data-step="1">
+        <p class="muted" id="coverHint">Escolhe a capa. Podes usar uma imagem ou a 1.ª página de um PDF.</p>
+        <div id="coverPreview" class="cover-preview"></div>
+        <label class="btn file">Escolher capa<input type="file" id="coverInput" accept="image/*,application/pdf"></label>
+      </section>
+
+      <section class="step" data-step="2">
+        <p class="muted" id="step2Hint">Cada PDF é um capítulo. Também podes juntar imagens num capítulo. Usa as setas para ordenar.</p>
+        <ol id="chapterList" class="chapter-edit"></ol>
+        <div class="row">
+          <label class="btn file" id="pdfBtn">+ Capítulos em PDF<input type="file" id="pdfInput" accept="application/pdf" multiple></label>
+          <label class="btn file"><span id="imgBtnText">+ Capítulo com imagens</span><input type="file" id="imagesInput" accept="image/*" multiple></label>
+        </div>
+      </section>
+
+      <section class="step" data-step="3">
+        <label>Título da obra <input name="title" maxlength="80"></label>
+        <div class="two">
+          <label>Categoria <select name="category"></select></label>
+          <label>Tags <input name="tags" maxlength="120" placeholder="shounen, ação, oc"></label>
+        </div>
+        <div class="field"><span>Géneros (até 5)</span><div class="genres" id="genreList"></div></div>
+        <label>Sinopse <textarea name="description" rows="3" maxlength="1000"></textarea></label>
+        <label class="check"><input type="checkbox" name="nsfw"> Conteúdo sensível (a capa aparece desfocada)</label>
+
+        <label class="check sell-toggle"><input type="checkbox" name="forSale" id="forSale"> Quero vender esta obra</label>
+        <fieldset id="saleBox" hidden>
+          <p class="notice">Estes dados ficam visíveis para quem tiver conta na Bédia. Nunca escrevas senhas, PIN ou o número e código do teu cartão. Os capítulos publicados continuam a poder ser lidos grátis.</p>
+          <label>Preço <input name="price" maxlength="40" placeholder="Ex: 3 500 Kz"></label>
+          <label>O que o comprador recebe <textarea name="offer" rows="2" maxlength="500" placeholder="Ex: volume impresso, PDF completo, entrega em Luanda"></textarea></label>
+          <label>Coordenadas para pagamento <textarea name="payment" rows="3" maxlength="600" placeholder="Banco, IBAN, nome do titular, Multicaixa Express"></textarea></label>
+          <label>Contacto <input name="contact" maxlength="200" placeholder="WhatsApp, telefone ou e-mail"></label>
+          <label class="check"><input type="checkbox" name="sellerTerms"> Aceito as <button type="button" class="link" data-action="legal" data-doc="vendas">regras de venda</button> e sou o único responsável por esta venda.</label>
+        </fieldset>
+        <label class="check" id="termsBox"><input type="checkbox" name="terms"> A arte é minha ou tenho autorização, e aceito os <button type="button" class="link" data-action="legal" data-doc="termos">Termos</button>.</label>
+      </section>
+
       <p class="msg" id="publishMsg" role="alert"></p>
-      <button class="btn primary block" id="publishSubmit">Publicar</button>
+      <div class="row between">
+        <button type="button" class="btn" data-action="back" id="backBtn">Voltar</button>
+        <span class="row">
+          <button type="button" class="btn primary" data-action="next" id="nextBtn">Continuar</button>
+          <button class="btn primary" id="publishSubmit">Publicar</button>
+        </span>
+      </div>
     </form>
   </dialog>
 
@@ -106,14 +159,17 @@
   <dialog id="profileDialog">
     <button class="x" data-action="close" aria-label="Fechar">×</button>
     <h2>Editar perfil</h2>
-    <form id="profileForm">
-      <label>Foto <input type="file" name="avatar" accept="image/*"></label>
-      <label class="check"><input type="checkbox" name="noAvatar"> Remover a foto atual</label>
-      <label>Cor (quando não há foto) <input type="color" name="color"></label>
+    <form id="profileForm" novalidate>
+      <div class="avatar-edit">
+        <span id="avatarPreview"></span>
+        <label class="btn file">Escolher foto<input type="file" id="avatarInput" accept="image/*"></label>
+        <button type="button" class="link danger" data-action="remove-avatar">Remover foto</button>
+      </div>
+      <div class="field"><span>Cor (quando não há foto)</span><div class="swatches" id="swatches"></div></div>
       <label>Bio <textarea name="bio" rows="3" maxlength="160"></textarea></label>
       <label>Link <input name="link" maxlength="120" placeholder="https://"></label>
       <p class="msg" id="profileMsg" role="alert"></p>
-      <button class="btn primary block">Guardar</button>
+      <button class="btn primary block">Atualizar perfil</button>
     </form>
     <p class="alt"><button class="link danger" data-action="delete-account">Apagar a minha conta</button></p>
   </dialog>
@@ -122,10 +178,11 @@
   <dialog id="reportDialog">
     <button class="x" data-action="close" aria-label="Fechar">×</button>
     <h2>Denunciar obra</h2>
-    <form id="reportForm">
+    <form id="reportForm" novalidate>
       <label>Motivo
         <select name="reason">
           <option value="roubo">Arte roubada</option>
+          <option value="burla">Burla numa venda</option>
           <option value="sensivel">Conteúdo sensível sem aviso</option>
           <option value="odio">Ódio, assédio ou violência</option>
           <option value="spam">Spam ou publicidade</option>
@@ -143,9 +200,52 @@
     <div id="infoBody"></div>
   </dialog>
 
+  <!-- AJUSTAR IMAGEM -->
+  <dialog id="cropDialog">
+    <h2 id="cropTitle">Ajustar</h2>
+    <p class="muted">Arrasta para posicionar e usa a barra para aproximar.</p>
+    <div class="crop-wrap"><canvas id="cropCanvas" tabindex="0" aria-label="Arrasta, ou usa as setas, para posicionar a imagem"></canvas></div>
+    <input type="range" id="cropZoom" min="1" max="4" step="0.01" value="1" aria-label="Aproximar">
+    <div class="row between"><button type="button" class="btn" data-action="crop-cancel">Cancelar</button><button type="button" class="btn primary" data-action="crop-ok">Usar esta imagem</button></div>
+  </dialog>
+
+  <!-- CONFIRMAR -->
+  <dialog id="confirmDialog">
+    <img class="mascot" src="mascote5.png" alt="" onerror="this.hidden=true">
+    <h2 id="confirmTitle"></h2>
+    <p id="confirmText"></p>
+    <div class="row between"><button class="btn" data-action="confirm-no">Cancelar</button><button class="btn primary" data-action="confirm-yes" id="confirmYes">Confirmar</button></div>
+  </dialog>
+
+  <!-- PARTILHAR -->
+  <dialog id="shareDialog">
+    <button class="x" data-action="close" aria-label="Fechar">×</button>
+    <h2>Partilhar obra</h2>
+    <input id="shareUrl" readonly aria-label="Link da obra">
+    <button class="btn primary block" data-action="copy">Copiar link</button>
+    <div class="share-grid" id="shareLinks"></div>
+  </dialog>
+
+  <!-- COMPRAR -->
+  <dialog id="buyDialog">
+    <button class="x" data-action="close" aria-label="Fechar">×</button>
+    <div id="buyBody"></div>
+  </dialog>
+
+  <!-- MENU -->
+  <dialog id="menuDialog" class="drawer" aria-label="Menu">
+    <button class="x" data-action="close" aria-label="Fechar">×</button>
+    <h2>Menu</h2>
+    <nav id="menuNav"></nav>
+  </dialog>
+
   <div id="toast" popover="manual" role="status"></div>
 
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <!-- leitor de PDF (ficheiro na pasta pdfjs; é código compactado, não se edita) -->
+  <script src="pdfjs/pdf.min.js"></script>
+  <script src="pdfjs/pdf-lib.min.js"></script>
   <script src="script.js"></script>
+  <script src="tema.js"></script>
 </body>
 </html>
