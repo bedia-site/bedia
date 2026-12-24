@@ -89,14 +89,22 @@ const empty = (title, text, button = '<button class="btn primary" data-action="p
 /* ---------- sessão ---------- */
 let me = null;            // perfil com sessão iniciada
 let saved = new Set();    // obras guardadas
+let isAdmin = false;      // só para mostrar os botões: quem manda é a base de dados (admin.sql)
+let isSuspended = false;
 
 async function loadSession() {
   const { data: { session } } = await sb.auth.getSession();
-  me = null; saved = new Set();
+  me = null; saved = new Set(); isAdmin = false; isSuspended = false;
   if (session) {
     const id = session.user.id;
     me = must(await sb.from('profiles').select('*').eq('id', id).maybeSingle());
-    if (me) saved = new Set(must(await sb.from('bookmarks').select('post_id').eq('user_id', id)).map(b => b.post_id));
+    if (me) {
+      saved = new Set(must(await sb.from('bookmarks').select('post_id').eq('user_id', id)).map(b => b.post_id));
+      /* se o admin.sql ainda não foi executado, estas perguntas falham e ficam em "não" */
+      const has = async (table) => !!(await sb.from(table).select('user_id').eq('user_id', id).maybeSingle()).data;
+      [isAdmin, isSuspended] = await Promise.all([has('admins'), has('suspended')]);
+      if (isSuspended) toast('A tua conta está suspensa. Contacta o suporte.');
+    }
   }
   await paintAccount();
 }
@@ -126,7 +134,7 @@ async function route() {
   const [path, query = ''] = hash.split('?');
   const [name = '', arg = ''] = path.split('/');
   const params = new URLSearchParams(query);
-  const views = { ler: read, venda: forSale, '': home, destaques: ranking, explorar: explore, seguindo: following, salvos: savedPage, obra: work, u: profile, avisos: notifications };
+  const views = { ler: read, venda: forSale, '': home, destaques: ranking, explorar: explore, seguindo: following, salvos: savedPage, obra: work, u: profile, avisos: notifications, admin: adminPage };
   const tab = name === '' ? 'home' : name;
   document.body.classList.remove('no-scroll');
   if (observer) { observer.disconnect(); observer = null; }
@@ -342,7 +350,7 @@ async function work(my, id) {
   if (my !== ticket) return;
   if (!p) { app.innerHTML = empty('Obra não encontrada', 'Pode ter sido apagada.', '<a class="btn" href="#/">Voltar ao início</a>'); return; }
   const own0 = me?.id === p.author_id;
-  const hasAccess = me && p.for_sale && !own0 ? !!must(await sb.from('access').select('post_id').eq('post_id', id).eq('user_id', me.id).maybeSingle()) : false;
+  const hasAccess = isAdmin || (me && p.for_sale && !own0) ? isAdmin || !!must(await sb.from('access').select('post_id').eq('post_id', id).eq('user_id', me.id).maybeSingle()) : false;
   const locked = p.for_sale && !own0 && !hasAccess;
   const chapters = locked ? [] : await chaptersOf(p);
   const [mine, follow] = me ? (await Promise.all([
@@ -386,7 +394,7 @@ async function work(my, id) {
           <button class="btn ${saved.has(p.id) ? 'on' : ''}" data-action="save">${saved.has(p.id) ? 'Guardada' : 'Guardar'}</button>
           <button class="btn" data-action="share">Partilhar</button>
           ${own ? '<button class="btn" data-action="edit" data-step="3">Editar</button><button class="btn danger" data-action="delete">Apagar</button>'
-                : '<button class="link" data-action="report">Denunciar</button>'}
+                : '<button class="link" data-action="report">Denunciar</button>' + (isAdmin ? '<button class="btn danger" data-action="delete">Apagar (admin)</button>' : '')}
         </div>
       </div>
       ${p.for_sale ? `<div class="panel"><p class="muted">Esta obra está à venda</p><p class="price">${esc(p.price || 'Preço a combinar')}</p>
@@ -475,7 +483,7 @@ async function read(my, id, _, number) {
   const p = must(await posts().eq('id', id).maybeSingle());
   if (my !== ticket) return;
   if (!p) { location.hash = '#/'; return; }
-  if (p.for_sale && me?.id !== p.author_id) {
+  if (p.for_sale && me?.id !== p.author_id && !isAdmin) {
     const ok = me && must(await sb.from('access').select('post_id').eq('post_id', id).eq('user_id', me.id).maybeSingle());
     if (!ok) { location.hash = `#/obra/${id}`; return; }
   }
@@ -604,7 +612,7 @@ async function loadComments() {
       <a href="#/u/${encodeURIComponent(c.author?.handle || '')}"><b>${esc(c.author?.handle)}</b></a> <small>${ago(c.created_at)}</small>
       <p>${esc(c.text)}</p>
       <button class="link" data-action="reply" data-id="${esc(c.id)}">Responder</button>
-      ${me && (me.id === c.author_id || me.id === current.author_id) ? `<button class="link danger" data-action="del-comment" data-id="${esc(c.id)}">Apagar</button>` : ''}
+      ${me && (isAdmin || me.id === c.author_id || me.id === current.author_id) ? `<button class="link danger" data-action="del-comment" data-id="${esc(c.id)}">Apagar</button>` : ''}
     </div></div>`;
   const tops = rows.filter(c => root(c) === c.id);
   $('#commentTitle').textContent = `Comentários (${rows.length})`;
@@ -640,6 +648,7 @@ async function profile(my, handle) {
   ]);
   const own = me?.id === u.id;
   const follow = me && !own ? must(await sb.from('follows').select('followed_id').eq('follower_id', me.id).eq('followed_id', u.id).maybeSingle()) : null;
+  const banned = isAdmin && !own ? !!must(await sb.from('suspended').select('user_id').eq('user_id', u.id).maybeSingle()) : false;
   if (my !== ticket) return;
   document.title = `${u.handle} · Bédia`;
   app.innerHTML = `
@@ -650,7 +659,8 @@ async function profile(my, handle) {
         <div class="stats"><span><b>${works}</b>obras</span><span><b>${followers}</b>seguidores</span><span><b>${featured}</b>em destaque</span></div>
       </div>
       <div class="row">${own ? '<button class="btn" data-action="edit-profile">Editar perfil</button><button class="btn" data-action="logout">Sair</button>'
-        : `<button class="btn ${follow ? 'on' : 'primary'}" data-action="follow" data-id="${esc(u.id)}">${follow ? 'A seguir' : 'Seguir'}</button>`}</div>
+        : `<button class="btn ${follow ? 'on' : 'primary'}" data-action="follow" data-id="${esc(u.id)}">${follow ? 'A seguir' : 'Seguir'}</button>`}
+        ${isAdmin && !own ? adminButtons(u, banned) : ''}</div>
     </section><div id="results"></div>`;
   await list(my, $('#results'), () => posts().eq('author_id', u.id).order('created_at', { ascending: false }),
     empty('Sem obras ainda', own ? 'Publica a tua primeira.' : 'Volta mais tarde.', own ? undefined : ''));
@@ -674,6 +684,51 @@ async function notifications(my) {
     await sb.from('notifications').update({ read: true }).eq('to_id', me.id).eq('read', false);
     await paintAccount();
   }
+}
+
+/* ---------- administração ---------- */
+const adminButtons = (u, banned) => `
+  <button class="btn" data-action="admin-suspend" data-id="${esc(u.id)}" data-name="${esc(u.handle)}" data-on="${banned ? 0 : 1}">${banned ? 'Reativar' : 'Suspender'}</button>
+  <button class="btn danger" data-action="admin-delete-user" data-id="${esc(u.id)}" data-name="${esc(u.handle)}">Apagar conta</button>`;
+
+async function adminPage(my) {
+  if (!isAdmin) { app.innerHTML = empty('Área reservada', 'Só o administrador pode entrar aqui.', '<a class="btn" href="#/">Voltar ao início</a>'); return; }
+  const count = async (table) => { const r = await sb.from(table).select('*', { count: 'exact', head: true }); if (r.error) throw r.error; return r.count || 0; };
+  const [users, works, talk] = await Promise.all([count('profiles'), count('posts'), count('comments')]);
+  const reports = must(await sb.from('reports').select('*').limit(100));
+  const bans = must(await sb.from('suspended').select('user_id')).map(b => b.user_id);
+  const ids = (list) => [...new Set(list.filter(Boolean))];
+  const reported = reports.length ? must(await sb.from('posts').select('id,title,author_id').in('id', ids(reports.map(r => r.post_id)))) : [];
+  const people = ids([...bans, ...reports.map(r => r.by_id), ...reported.map(p => p.author_id)]);
+  const names = people.length ? must(await sb.from('profiles').select('id,handle').in('id', people)) : [];
+  if (my !== ticket) return;
+  const name = (id) => names.find(n => n.id === id)?.handle || 'desconhecido';
+  const userLink = (handle) => `<a class="link" href="#/u/${encodeURIComponent(handle)}">@${esc(handle)}</a>`;
+  document.title = 'Administração · Bédia';
+  app.innerHTML = `<div class="head"><h2>Administração</h2></div>
+    <div class="panel stats"><span><b>${users}</b>contas</span><span><b>${works}</b>obras</span><span><b>${talk}</b>comentários</span><span><b>${reports.length}</b>denúncias</span></div>
+    <div class="panel"><h3>Denúncias</h3>${reports.map(r => {
+      const p = reported.find(x => x.id === r.post_id);
+      return `<div class="admin-row"><span>${p ? `<a class="link" href="#/obra/${esc(p.id)}">${esc(p.title)}</a> de ${userLink(name(p.author_id))}` : 'Obra apagada'}
+        <small class="muted">Motivo: ${esc(r.reason)}${r.details ? ' · ' + esc(r.details) : ''} · por @${esc(name(r.by_id))}</small></span>
+        <button class="btn" data-action="admin-dismiss" data-post="${esc(r.post_id)}" data-by="${esc(r.by_id)}">Arquivar</button></div>`;
+    }).join('') || '<p class="muted">Sem denúncias.</p>'}</div>
+    <div class="panel"><h3>Contas</h3>
+      <form id="adminSearch" class="row"><input id="adminQuery" maxlength="20" placeholder="Nome de utilizador" aria-label="Procurar conta" style="flex:1;min-width:0"><button class="btn primary">Procurar</button></form>
+      <div id="adminUsers"></div></div>`;
+  const find = async (q) => {
+    let query = sb.from('profiles').select('id,handle').order('handle').limit(30);
+    if (q) query = query.ilike('handle', `%${likeSafe(q)}%`);
+    else if (bans.length) query = query.in('id', bans);
+    else { $('#adminUsers').innerHTML = '<p class="muted">Procura um nome para suspender ou apagar.</p>'; return; }
+    const rows = must(await query);
+    if (my !== ticket || !$('#adminUsers')) return;
+    $('#adminUsers').innerHTML = rows.map(u => `<div class="admin-row"><span>${userLink(u.handle)}${bans.includes(u.id) ? ' <span class="seal">Suspensa</span>' : ''}</span>
+      <span class="row">${u.id === me.id ? '<small class="muted">és tu</small>' : adminButtons(u, bans.includes(u.id))}</span></div>`).join('')
+      || '<p class="muted">Nenhuma conta encontrada.</p>';
+  };
+  $('#adminSearch').onsubmit = (e) => { e.preventDefault(); find($('#adminQuery').value.trim()).catch(fail); };
+  await find('');
 }
 
 /* ---------- conta ---------- */
@@ -780,6 +835,7 @@ function paintMenu() {
   $('#menuNav').innerHTML = [
     go('#/', 'Início'), go('#/destaques', '★ Destaques'), go('#/explorar', 'Explorar'), go('#/venda', 'À venda'),
     go('#/seguindo', 'A seguir'), go('#/salvos', 'Guardados'),
+    isAdmin ? go('#/admin', '🛡️ Administração') : '',
     me ? go('#/avisos', 'Notificações') + go('#/u/' + encodeURIComponent(me.handle), 'O meu perfil') + '<button data-action="edit-profile">Editar perfil</button>' : '',
     `<button data-action="theme">${dark ? '☀️ Modo claro' : '🌙 Modo escuro'}</button>`,
     '<button data-action="legal" data-doc="vendas">Compras e vendas</button>',
@@ -1052,6 +1108,7 @@ function pickKind(k) {
 
 async function openPublish(post = null, startAt = 1) {
   if (needLogin()) return;
+  if (isSuspended) return toast('A tua conta está suspensa. Não podes publicar.');
   if (busy) { $('#publishDialog').showModal(); return; }
   const f = publishForm.elements;
   let sale = null, existing = [];
@@ -1417,6 +1474,27 @@ const LEGAL = {
 /* ---------- cliques ---------- */
 const actions = {
   skip: () => app.focus(),
+  'admin-suspend': async (el) => {
+    const on = el.dataset.on === '1', name = el.dataset.name;
+    if (!await ask(on ? 'Suspender conta?' : 'Reativar conta?',
+      on ? `${name} deixa de poder publicar e comentar, e as obras ficam escondidas.` : `${name} volta a poder usar o site.`,
+      on ? 'Suspender' : 'Reativar')) return;
+    must(on ? await sb.from('suspended').insert({ user_id: el.dataset.id })
+            : await sb.from('suspended').delete().eq('user_id', el.dataset.id));
+    toast(on ? 'Conta suspensa.' : 'Conta reativada.'); await route();
+  },
+  'admin-delete-user': async (el) => {
+    const { id, name } = el.dataset;
+    if (!await ask('Apagar esta conta?', `A conta ${name} e todas as obras serão apagadas. Não há como voltar atrás.`, 'Apagar conta')) return;
+    await removeFolder(id);
+    must(await sb.rpc('admin_delete_user', { target: id }));
+    toast('Conta apagada.');
+    if (location.hash === '#/admin') await route(); else location.hash = '#/admin';
+  },
+  'admin-dismiss': async (el) => {
+    must(await sb.from('reports').delete().eq('post_id', el.dataset.post).eq('by_id', el.dataset.by));
+    toast('Denúncia arquivada.'); await route();
+  },
   'how-go': (el) => howGo(+el.dataset.i),
   'to-top': () => { const full = $('#readerRoot.reading-full'); (full || window).scrollTo({ top: 0, behavior: 'smooth' }); },
   'clear-history': (el) => { try { localStorage.removeItem(HISTORY); } catch (e) { /* sem armazenamento */ } el.closest('section').remove(); },
@@ -1511,8 +1589,9 @@ const actions = {
   delete: async () => {
     const post = current;
     if (!await ask('Apagar obra?', `“${post.title}” e todo o conteúdo serão apagados.`, 'Apagar')) return;
-    must(await sb.from('posts').delete().eq('id', post.id));
-    await removeFolder(`${me.id}/${post.id}`).catch(console.error);
+    const gone = must(await sb.from('posts').delete().eq('id', post.id).select('id'));
+    if (!gone.length) return toast('Não tens permissão para apagar esta obra.');
+    await removeFolder(`${post.author_id}/${post.id}`).catch(console.error);
     saved.delete(post.id);
     toast('Obra apagada.'); location.hash = '#/';
   },

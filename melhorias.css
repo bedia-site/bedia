@@ -96,3 +96,8 @@ footer .link:hover{color:var(--red);text-decoration:underline}
 
 /* espaço entre a capa e o título */
 .card h3{margin-top:8px}
+
+/* administração */
+.admin-row{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;padding:10px 0;border-bottom:1px solid var(--bubble);overflow-wrap:anywhere}
+.admin-row small{display:block}
+#adminSearch{margin:10px 0}
