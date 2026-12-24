@@ -1,0 +1,38 @@
+/* Bédia: melhorias. Carrega DEPOIS do style.css */
+
+/* 1. Caixa azul que aparece ao tocar (no teclado o contorno continua) */
+*{-webkit-tap-highlight-color:transparent}
+:focus:not(:focus-visible){outline:0}
+.search:focus-within{box-shadow:0 0 0 3px var(--blue)}
+.search input:focus-visible{outline:0}
+@media (hover:none){
+  .btn:hover,.type:hover{transform:none;box-shadow:2px 2px 0 var(--ink)}
+  .btn:active{transform:translate(2px,2px);box-shadow:none}
+  .chips .btn:hover{box-shadow:none}
+  a:hover>.cover img{transform:none}
+  .blur img,a:hover>.cover.blur img{transform:scale(1.2)}
+}
+
+/* 2. Mascote das boas-vindas mais pequeno em ecrãs pequenos */
+@media (max-width:860px){
+  .hero>img{order:-1;width:auto;height:auto;max-width:45%;max-height:150px;justify-self:center}
+}
+@media (max-width:640px){
+  .hero{text-align:center;gap:10px}
+  .hero>img{max-height:105px}
+  .hero p{margin-inline:auto}
+}
+
+/* 3. Acabamento */
+html{scroll-behavior:smooth;-webkit-text-size-adjust:100%}
+.top{box-shadow:0 4px 14px #15121c14}
+.tabs{overflow-y:hidden}
+.tabs a:hover{color:var(--red)}
+.chips{scrollbar-width:none}
+h1,h2,h3{text-wrap:balance}
+.hero p,.desc,.empty p{text-wrap:pretty}
+.card h3{transition:color .15s}
+.card a:hover h3{color:var(--red)}
+.panel h3{font-size:1.1rem}
+.chapters a,.tabs a{transition:background-color .15s,color .15s}
+@media (prefers-reduced-motion:reduce){html{scroll-behavior:auto}}

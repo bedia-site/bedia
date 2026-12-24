@@ -254,3 +254,38 @@ body.no-scroll{overflow:hidden}
 .pages.hide{visibility:hidden}
 @media print{.protected{display:none!important}}
 .access-row{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:6px 0;border-bottom:1px solid var(--bubble)}
+
+/* sem contorno azul ao tocar (só aparece ao navegar com o teclado) */
+main:focus,main:focus-visible,dialog:focus,dialog:focus-visible,.x:focus,.x:focus-visible,.icon:focus:not(:focus-visible){outline:0}
+dialog button:focus:not(:focus-visible),dialog a:focus:not(:focus-visible){outline:0}
+
+/* mascote do destaque */
+.hero>img{max-width:260px;margin:0 auto;height:auto}
+.top-actions{flex:none}
+.top-row>*{min-width:0}
+
+/* telemóvel: tudo mais pequeno, parecido com o computador */
+@media (max-width:640px){
+  html{font-size:14.5px}
+  .wrap{width:calc(100% - 24px)}
+  .top-row{gap:6px}
+  .top-actions .lbl{display:none}
+  .top .btn.primary{padding:0;width:38px;height:38px;border-radius:50%;font-size:1.3rem;line-height:1}
+  .icon{width:36px;height:36px}
+  .avatar{width:34px;height:34px}
+  main{padding:16px 0 32px}
+  section{margin-bottom:30px}
+  .hero{padding:18px;gap:14px;border-radius:16px;box-shadow:5px 5px 0 var(--red)}
+  .hero h1{font-size:1.45rem;margin:8px 0}
+  .hero p{font-size:.92rem;margin-bottom:12px}
+  .hero>img{order:-1;max-width:120px}
+  .hero .cover{width:130px}
+  .head h2{font-size:1.2rem}
+  .empty{padding:24px 14px}
+  .empty img{height:90px}
+  .panel{padding:14px}
+  .logo{font-size:1.1rem}
+}
+@media (max-width:400px){
+  .tabs a{padding:8px 10px;font-size:.9rem}
+}
