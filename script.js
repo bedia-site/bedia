@@ -135,8 +135,9 @@ async function route() {
   if (name !== 'explorar') $('#searchInput').value = '';
   const my = ++ticket;
   document.title = 'Bédia · Mangá e arte otaku';
-  app.innerHTML = '<p class="muted">A carregar…</p>';
+  app.innerHTML = SKELETON;
   window.scrollTo(0, 0);
+  onScroll();
   try {
     await (views[name] || home)(my, decodeURIComponent(arg), params, path.split('/')[2]);
   } catch (e) {
@@ -146,6 +147,61 @@ async function route() {
       '<button class="btn" data-action="reload">Tentar de novo</button>');
   }
 }
+
+const SKELETON = `<div class="skeleton" role="status" aria-label="A carregar"><div class="sk sk-title"></div>
+  <div class="grid">${'<div><div class="sk sk-cover"></div><div class="sk sk-line"></div></div>'.repeat(5)}</div></div>`;
+
+/* ---------- continuar a ler (guardado só neste aparelho) ---------- */
+const HISTORY = 'bedia:history';
+function readHistory() {
+  try { const list = JSON.parse(localStorage.getItem(HISTORY)); return Array.isArray(list) ? list.filter(h => h && h.id) : []; }
+  catch (e) { return []; }
+}
+function remember(p, n) {
+  const item = { id: p.id, n, title: p.title, thumb: safeUrl(p.thumb) || safeUrl(p.images?.[0]), nsfw: !!p.nsfw };
+  try { localStorage.setItem(HISTORY, JSON.stringify([item, ...readHistory().filter(h => h.id !== p.id)].slice(0, 8))); }
+  catch (e) { /* sem armazenamento */ }
+}
+function historyHtml() {
+  const list = readHistory();
+  if (!list.length) return '';
+  return `<section><div class="head"><h2>Continuar a ler</h2><button class="link" data-action="clear-history">Limpar</button></div>
+    <div class="resume">${list.map(h => `<a href="#/ler/${esc(h.id)}/${Number(h.n) || 1}">
+      <span class="cover ${h.nsfw ? 'blur' : ''}"><img src="${esc(safeUrl(h.thumb))}" alt="" loading="lazy"></span>
+      <span><b>${esc(h.title)}</b><small>Capítulo ${Number(h.n) || 1}</small></span></a>`).join('')}</div></section>`;
+}
+
+/* "Como funciona": um quadro de cada vez, que muda sozinho (ou ao deslizar com o dedo) */
+const STEPS = [
+  ['Publica', 'Envia o teu mangá, fã arte ou personagens.'],
+  ['Recebe estrelas', 'Os leitores avaliam, comentam e seguem-te.'],
+  ['Sobe aos Destaques', 'As obras bem avaliadas aparecem primeiro.']
+];
+const HOW = `<section class="how" aria-label="Como funciona">
+  <div class="how-track">${STEPS.map(([title, text], i) => `<div class="how-slide"><div class="how-card"><b>${i + 1}</b><h3>${title}</h3><p>${text}</p></div></div>`).join('')}</div>
+  <div class="how-dots">${STEPS.map(([title], i) => `<button data-action="how-go" data-i="${i}" aria-label="${title}" ${i ? '' : 'aria-current="true"'}></button>`).join('')}</div>
+</section>`;
+
+const calm = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+let howTouched = 0;   // depois de a pessoa mexer, espera um pouco antes de avançar
+const howIndex = (track) => Math.round(track.scrollLeft / track.clientWidth);
+function howGo(i) {
+  const track = $('.how-track');
+  if (track) track.scrollTo({ left: i * track.clientWidth, behavior: calm() ? 'auto' : 'smooth' });
+}
+document.addEventListener('scroll', (e) => {
+  if (!e.target.classList?.contains('how-track')) return;
+  const now = howIndex(e.target);
+  $$('.how-dots button').forEach((d, i) => d.toggleAttribute('aria-current', i === now));
+}, { capture: true, passive: true });
+document.addEventListener('pointerdown', (e) => { if (e.target.closest?.('.how')) howTouched = Date.now(); }, { passive: true });
+setInterval(() => {
+  const track = $('.how-track');
+  if (!track || !track.clientWidth || document.hidden || Date.now() - howTouched < 6000) return;
+  const box = track.parentElement;
+  if ((window.matchMedia('(hover: hover)').matches && box.matches(':hover')) || box.querySelector(':focus-visible')) return;
+  howGo((howIndex(track) + 1) % STEPS.length);
+}, 4000);
 
 const posts = () => sb.from('posts').select('*,' + AUTHOR);
 
@@ -199,6 +255,8 @@ async function home(my) {
       <img src="mascote3.png" alt="" onerror="this.remove()">
     </section>`;
   app.innerHTML = `${hero}
+    ${me ? '' : HOW}
+    ${historyHtml()}
     ${rest.length ? `<section><div class="head"><h2>Mais bem avaliadas</h2><a class="link" href="#/destaques">Ver ranking</a></div>
       <div class="rail">${rest.map(p => card(p)).join('')}</div></section>` : ''}
     <section><div class="head"><h2>Obras publicadas</h2><a class="link" href="#/explorar">Ver tudo</a></div>
@@ -429,9 +487,10 @@ async function read(my, id, _, number) {
   if (p.nsfw && !await ask('Conteúdo sensível', 'Esta obra foi marcada como sensível. Queres continuar?', 'Ler')) { location.hash = `#/obra/${id}`; return; }
   if (my !== ticket) return;
   document.title = `${chapter.title} · ${p.title}`;
+  remember(p, n);
   const nav = () => `<div class="row">
-    ${n > 1 ? `<a class="btn" href="#/ler/${esc(id)}/${n - 1}">‹ Anterior</a>` : ''}
-    ${n < chapters.length ? `<a class="btn primary" href="#/ler/${esc(id)}/${n + 1}">Próximo ›</a>` : ''}</div>`;
+    ${n > 1 ? `<a class="btn" data-nav="prev" href="#/ler/${esc(id)}/${n - 1}">‹ Anterior</a>` : ''}
+    ${n < chapters.length ? `<a class="btn primary" data-nav="next" href="#/ler/${esc(id)}/${n + 1}">Próximo ›</a>` : ''}</div>`;
   app.innerHTML = `<div id="readerRoot">
     <div class="reader-bar"><a class="btn" href="#/obra/${esc(id)}">← Capítulos</a><h2>${esc(p.title)} · ${esc(chapter.title)}</h2>
       <div class="row"><button class="btn" data-action="zoom" data-d="-1" aria-label="Diminuir">−</button><button class="btn" data-action="zoom" data-d="1" aria-label="Aumentar">+</button>
@@ -709,7 +768,7 @@ function showPassword(show) {
 function setTheme(theme, save = true) {
   document.documentElement.dataset.theme = theme;
   const b = $('#themeBtn');
-  b.textContent = theme === 'dark' ? '☀️' : '🌙';
+  b.innerHTML = theme === 'dark' ? ICON.sun : ICON.moon;
   b.setAttribute('aria-label', theme === 'dark' ? 'Mudar para o modo claro' : 'Mudar para o modo escuro');
   $('meta[name=theme-color]').content = theme === 'dark' ? '#1c1924' : '#fffdf8';
   if (save) { try { localStorage.setItem('bedia:theme', theme); } catch (e) { /* sem armazenamento */ } paintMenu(); }
@@ -789,23 +848,33 @@ async function showSale() {
 /* ---------- ficheiros e imagens ---------- */
 const loadImage = (src) => new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = no; i.src = src; });
 
-/* PDF.js: o "worker" é carregado por dentro (os navegadores bloqueiam workers de outro site) */
+/* PDF.js: usa a pasta pdfjs do site; se ela faltar, usa a cópia pública do cdnjs */
+const PDF_CDN = 'https://cdnjs.cloudflare.com/ajax/libs/';
+const addScript = (src) => new Promise((ok, no) => {
+  const s = document.createElement('script');
+  s.src = src;
+  s.onload = ok;
+  s.onerror = () => { s.remove(); no(new Error('pdf')); };
+  document.head.append(s);
+});
 let pdfLib;
 function loadPdfLib() {
-  return pdfLib ||= new Promise((ok, no) => {
-    if (window.pdfjsLib) {   // já vem no index.html
-      window.pdfjsLib.GlobalWorkerOptions.workerSrc = new URL(PDFJS + 'pdf.worker.min.js', location.href).href;
-      return ok(window.pdfjsLib);
+  return pdfLib ||= (async () => {
+    const local = () => new URL(PDFJS + 'pdf.worker.min.js', location.href).href;
+    let worker;
+    try {
+      if (!window.pdfjsLib) await addScript(PDFJS + 'pdf.min.js');
+      worker = local();
+    } catch (e) {
+      await addScript(PDF_CDN + 'pdf.js/3.11.174/pdf.min.js');
+      /* o navegador não aceita um worker de outro site: descarrega e cria uma cópia local */
+      const res = await fetch(PDF_CDN + 'pdf.js/3.11.174/pdf.worker.min.js');
+      if (!res.ok) throw new Error('pdf');
+      worker = URL.createObjectURL(new Blob([await res.text()], { type: 'text/javascript' }));
     }
-    const s = document.createElement('script');
-    s.src = PDFJS + 'pdf.min.js';
-    s.onload = () => {
-      window.pdfjsLib.GlobalWorkerOptions.workerSrc = new URL(PDFJS + 'pdf.worker.min.js', location.href).href;
-      ok(window.pdfjsLib);
-    };
-    s.onerror = () => { pdfLib = null; s.remove(); no(new Error('pdf')); };
-    document.head.append(s);
-  });
+    window.pdfjsLib.GlobalWorkerOptions.workerSrc = worker;
+    return window.pdfjsLib;
+  })().catch((e) => { pdfLib = null; throw e; });
 }
 /* isEvalSupported: false impede que um PDF malicioso execute código */
 const openPdf = async (source) => (await loadPdfLib()).getDocument({ ...source, isEvalSupported: false }).promise;
@@ -1084,7 +1153,9 @@ const nextTitle = () => kindOf() === 'manga' ? `Capítulo ${chapters.length + 1}
 
 /* PDFs grandes: redesenha as páginas com boa qualidade e volta a montar um PDF mais pequeno */
 async function shrinkPdf(file) {
-  if (file.size < 10 * 1048576 || !window.PDFLib) return file;   // os pequenos ficam como estão
+  if (file.size < 10 * 1048576) return file;   // os pequenos ficam como estão
+  if (!window.PDFLib) await addScript(PDF_CDN + 'pdf-lib/1.17.1/pdf-lib.min.js').catch(() => {});
+  if (!window.PDFLib) return file;
   const pdf = await openPdf({ data: await file.arrayBuffer() });
   try {
     // PDF com texto verdadeiro: não mexe (para não o transformar em imagem)
@@ -1330,7 +1401,7 @@ const LEGAL = {
     <p><b>1. A tua arte é tua.</b> Publica só o que criaste ou tens autorização para partilhar. Fã arte deve ser marcada como tal.</p>
     <p><b>2. Respeito.</b> Não é permitido ódio, assédio, ameaças, conteúdo ilegal ou que envolva menores de forma imprópria.</p>
     <p><b>3. Conteúdo sensível.</b> Nudez ou violência explícita têm de ser marcadas.</p>
-    <p><b>4. Direitos.</b> Manténs os direitos sobre a tua arte e autorizas o Bédia a exibi-la.</p>
+    <p><b>4. Direitos.</b> Manténs os direitos sobre a tua arte e autorizas a Bédia a exibi-la.</p>
     <p><b>5. Avaliações.</b> Não é permitido criar contas falsas para votar.</p>
     <p><b>6. Vendas.</b> Aplicam-se as regras de “Compras e vendas”.</p>`,
   vendas: `<h2>Compras e vendas</h2>${DISCLAIMER()}
@@ -1346,6 +1417,9 @@ const LEGAL = {
 /* ---------- cliques ---------- */
 const actions = {
   skip: () => app.focus(),
+  'how-go': (el) => howGo(+el.dataset.i),
+  'to-top': () => { const full = $('#readerRoot.reading-full'); (full || window).scrollTo({ top: 0, behavior: 'smooth' }); },
+  'clear-history': (el) => { try { localStorage.removeItem(HISTORY); } catch (e) { /* sem armazenamento */ } el.closest('section').remove(); },
   close: (el) => el.closest('dialog').close(),
   login: () => openAuth('login'),
   'auth-mode': (el) => openAuth(el.dataset.mode),
@@ -1488,6 +1562,27 @@ window.addEventListener('resize', () => {
   const r = d.getBoundingClientRect();
   if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) d.close();
 }));
+
+/* barra de progresso no leitor e botão de voltar ao topo */
+function onScroll() {
+  const full = $('#readerRoot.reading-full');
+  const el = full || document.documentElement;
+  const y = full ? full.scrollTop : window.scrollY;
+  const max = el.scrollHeight - el.clientHeight;
+  const bar = $('#readProgress');
+  bar.hidden = !location.hash.startsWith('#/ler/');
+  bar.style.width = `${max > 0 ? Math.min(100, y / max * 100) : 0}%`;
+  $('.to-top').hidden = y < 700;
+}
+document.addEventListener('scroll', onScroll, { capture: true, passive: true });
+
+/* no leitor, as setas do teclado mudam de capítulo (sem zoom) */
+document.addEventListener('keydown', (e) => {
+  if (!location.hash.startsWith('#/ler/') || zoom !== 1 || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+  if ($('dialog[open]') || e.target.closest?.('input,textarea,select')) return;
+  const dir = { ArrowLeft: 'prev', ArrowRight: 'next' }[e.key];
+  if (dir) $(`[data-nav=${dir}]`)?.click();
+});
 
 (async function init() {
   setTheme(document.documentElement.dataset.theme || 'light', false);

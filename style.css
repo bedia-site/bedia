@@ -222,7 +222,7 @@ fieldset{border:var(--line);border-radius:12px;padding:12px;display:grid;gap:12p
   .top{position:static}
   .top-row{flex-wrap:wrap;gap:8px}
   .logo{flex:1;font-size:1.15rem}
-  .logo img{display:none}
+  .logo img{width:32px;height:32px;border-radius:7px}
   .top .btn.primary{padding:6px 10px}
   .search{order:3;flex-basis:100%}
   .search button{font-size:.8rem}

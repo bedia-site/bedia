@@ -36,3 +36,63 @@ h1,h2,h3{text-wrap:balance}
 .panel h3{font-size:1.1rem}
 .chapters a,.tabs a{transition:background-color .15s,color .15s}
 @media (prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
+
+/* 4. Visual mais cuidado */
+::selection{background:var(--gold);color:#15121c}
+.top{border-top:4px solid var(--red)}
+.logo{letter-spacing:.5px}
+.logo img{background:#fff}
+.head h2{display:flex;align-items:center;gap:10px}
+.head h2::before{content:'';width:8px;height:1.1em;background:var(--red);border:var(--line);border-radius:3px;flex:none}
+.card .cover{transition:transform .18s,box-shadow .18s}
+@media (hover:hover){.card a:hover>.cover{transform:translate(-2px,-3px);box-shadow:6px 7px 0 var(--ink)}}
+.chips .btn{border-radius:999px}
+footer{align-items:center}
+footer .link{color:var(--soft);text-decoration:none;margin-left:12px}
+footer .link:hover{color:var(--red);text-decoration:underline}
+
+/* como funciona: um quadro de cada vez */
+.how-track{display:flex;overflow-x:auto;scroll-snap-type:x mandatory;scrollbar-width:none;overscroll-behavior-x:contain}
+.how-track::-webkit-scrollbar{display:none}
+.how-slide{flex:0 0 100%;min-width:0;display:flex;padding:0 6px 6px 0;scroll-snap-align:start;scroll-snap-stop:always}
+.how-card{flex:1;display:grid;grid-template-columns:auto 1fr;column-gap:16px;align-content:center;align-items:center;background:var(--card);border:var(--line);border-radius:14px;box-shadow:var(--shadow);padding:18px 20px}
+.how b{grid-row:span 2;display:grid;place-items:center;width:44px;height:44px;border-radius:50%;background:var(--gold);color:#15121c;border:var(--line);font-family:var(--display);font-weight:400}
+.how h3{font-size:1.1rem}
+.how p{color:var(--soft);font-size:.92rem}
+.how-dots{display:flex;justify-content:center;gap:4px;margin-top:6px}
+.how-dots button{width:32px;height:24px;border:0;background:none;display:grid;place-items:center}
+.how-dots button::before{content:'';width:10px;height:10px;border-radius:999px;border:var(--line);background:var(--card);transition:width .2s}
+.how-dots button[aria-current]::before{width:24px;background:var(--red)}
+
+/* continuar a ler */
+.resume{display:grid;grid-auto-flow:column;grid-auto-columns:240px;gap:14px;overflow-x:auto;padding:2px 6px 10px 2px}
+.resume a{display:flex;gap:10px;align-items:center;background:var(--card);border:var(--line);border-radius:12px;padding:8px;min-width:0}
+.resume .cover{width:54px;flex:none;box-shadow:none;border-radius:8px}
+.resume a>span:last-child{min-width:0}
+.resume b,.resume small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.resume small{color:var(--soft)}
+
+/* leitor */
+#readProgress{position:fixed;left:0;top:0;height:4px;background:var(--gold);z-index:40;pointer-events:none}
+.to-top{position:fixed;right:14px;bottom:max(16px,env(safe-area-inset-bottom));z-index:31;width:44px;height:44px;border-radius:50%;border:var(--line);background:var(--card);box-shadow:2px 2px 0 var(--ink);font-weight:800;font-size:1.2rem}
+
+/* esqueleto enquanto carrega */
+.sk{background:linear-gradient(100deg,var(--bubble) 40%,var(--card) 50%,var(--bubble) 60%) 0 0/300% 100%;border-radius:10px;animation:sk 1.4s linear infinite}
+.sk-title{width:200px;height:28px;margin-bottom:18px}
+.sk-cover{aspect-ratio:3/4}
+.sk-line{height:14px;width:70%;margin-top:10px}
+@keyframes sk{from{background-position:100% 0}to{background-position:0 0}}
+@media (prefers-reduced-motion:reduce){.sk{animation:none}}
+
+@media (max-width:640px){
+  .how-card{column-gap:12px;padding:14px}
+  .how b{width:36px;height:36px}
+  .how h3{font-size:1rem}
+  .how p{font-size:.86rem}
+  .skeleton .grid>div:nth-child(5){display:none}
+  footer{flex-direction:column;text-align:center}
+  footer .link{margin:0 6px}
+}
+
+/* espaço entre a capa e o título */
+.card h3{margin-top:8px}
