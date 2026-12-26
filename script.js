@@ -3,7 +3,7 @@
 
 const SUPABASE_URL = 'https://xnrmfpuhktabeqlcraaw.supabase.co';
 const SUPABASE_KEY = 'sb_publishable_u2dbIcCN2FqBLlvoutZslw_wEVlYGn8'; // chave pública
-const SUPPORT_EMAIL = 'hexagono@gmail.com';
+const SUPPORT_EMAIL = 'bediaquadrinhos@gmail.com';
 const BUCKET = 'art';
 const MIN_VOTES = 3, MIN_AVG = 4;            // igual ao supabase.sql
 const PAGE = 20, MAX_IMAGES = 80, MAX_PDF_MB = 50;
@@ -116,8 +116,10 @@ async function paintAccount() {
   const box = $('#account');
   if (!me) { box.innerHTML = '<button class="btn" data-action="login">Entrar</button>'; return; }
   const { count } = await sb.from('notifications').select('id', { count: 'exact', head: true }).eq('to_id', me.id).eq('read', false);
+  unread = count || 0;
+  const total = unread + pendingSales + newAnswers();
   box.innerHTML = `
-    <a class="icon" href="#/avisos" aria-label="Notificações${count ? ` (${count} novas)` : ''}">${ICON.bell}${count ? `<span class="badge">${count > 99 ? '99+' : count}</span>` : ''}</a>
+    <a class="icon" href="#/avisos" aria-label="Notificações${total ? ` (${total} novas)` : ''}">${ICON.bell}${total ? `<span class="badge">${total > 99 ? '99+' : total}</span>` : ''}</a>
     <a href="#/u/${encodeURIComponent(me.handle)}" aria-label="O meu perfil">${avatar(me)}</a>`;
 }
 
@@ -307,7 +309,7 @@ async function explore(my, _, params) {
     return '#/explorar?' + p;
   };
   app.innerHTML = `
-    <div class="head"><h2>${q ? `Resultados para “${esc(q)}”` : 'Explorar'}</h2>
+    <div class="head explore-head"><h2>${q ? `Resultados para “${esc(q)}”` : 'Explorar'}</h2>
       <label class="muted">Género <select id="genreSel"><option value="">Todos</option>${GENRES.map(g => `<option>${esc(g)}</option>`).join('')}</select></label>
       <label class="muted">Ordenar <select id="sort">
         <option value="recent">Mais recentes</option><option value="rating">Melhor avaliadas</option><option value="talk">Mais comentadas</option>
@@ -453,7 +455,7 @@ async function salesPage(my) {
       <small class="muted">${r.created_at ? ago(r.created_at) : ''}${r.note ? ' · ' + esc(r.note) : ''}</small></span>
       <span class="row">${actions(r)}</span></div>`).join('') || `<p class="muted">${none}</p>`}</div>`;
   };
-  app.innerHTML = `<div class="head"><div><h2>Minhas vendas</h2><p class="muted">Confirma no teu banco ou telemóvel que o dinheiro chegou antes de liberar.</p></div></div>
+  app.innerHTML = `<div class="head"><div><h2>Minhas vendas</h2><p class="muted">Vê o comprovativo no WhatsApp e confirma que o dinheiro chegou antes de liberar.</p></div></div>
     ${block('Pedidos à espera', 'pending', 'Sem pedidos novos.', r => btn(r, 1, 'Liberar', 'primary') + btn(r, 0, 'Recusar', 'danger'))}
     ${block('Com acesso', 'approved', 'Ainda ninguém tem acesso.', r => btn(r, 0, 'Retirar', 'danger'))}
     ${block('Recusados', 'refused', 'Nenhum pedido recusado.', () => '')}`;
@@ -689,20 +691,104 @@ async function notifications(my) {
   const rows = must(await sb.from('notifications')
     .select('*,from:profiles!notifications_from_id_fkey(handle,color,avatar_url),post:posts!notifications_post_id_fkey(title)')
     .eq('to_id', me.id).order('created_at', { ascending: false }).limit(60));
+  await checkNews();
+  if (my !== ticket) return;
+  const sales = buys.filter(b => b.status !== 'pending').map(b => `<a class="notif" href="#/obra/${esc(b.post_id)}"><span>${answerText(b)}</span></a>`);
+  if (pendingSales) sales.unshift(`<a class="notif new" href="#/vendas"><span>💰 Tens ${pendingSales} ${pendingSales === 1 ? 'pedido' : 'pedidos'} de compra à espera.</span></a>`);
+  const salesHtml = sales.length ? `<div class="panel"><h3>Compras e vendas</h3>${sales.join('')}</div>` : '';
+  markAnswersRead();
+  await paintAccount();
   if (my !== ticket) return;
   const text = { rating: 'avaliou', comment: 'comentou', reply: 'respondeu-te em', follow: 'começou a seguir-te', like: 'gostou de' };
-  app.innerHTML = '<div class="head"><h2>Notificações</h2></div>' + (rows.length ? `<div class="panel">${rows.map(n => {
+  app.innerHTML = '<div class="head"><h2>Notificações</h2></div>' + salesHtml + (rows.length ? `<div class="panel">${rows.map(n => {
     const title = n.post ? `“${esc(n.post.title)}”` : '';
     const body = n.type === 'featured' ? `🎉 A tua obra ${title} entrou nos Destaques!`
       : `<b>${esc(n.from?.handle || 'Alguém')}</b> ${text[n.type] || 'interagiu com'} ${n.type === 'follow' ? '' : title}`;
     const to = n.post_id ? `#/obra/${esc(n.post_id)}` : `#/u/${encodeURIComponent(n.from?.handle || '')}`;
     return `<a class="notif ${n.read ? '' : 'new'}" href="${to}">${n.from ? avatar(n.from) : ''}<span>${body} <small class="muted">${ago(n.created_at)}</small></span></a>`;
-  }).join('')}</div>` : empty('Tudo calmo', 'As estrelas e os comentários aparecem aqui.', ''));
+  }).join('')}</div>` : salesHtml ? '' : empty('Tudo calmo', 'As estrelas e os comentários aparecem aqui.', ''));
   if (rows.some(n => !n.read)) {
     await sb.from('notifications').update({ read: true }).eq('to_id', me.id).eq('read', false);
     await paintAccount();
   }
 }
+
+/* ---------- avisos na hora (compras, vendas e notificações) ---------- */
+const CHECK_EVERY = 5000;
+let unread = 0;
+let buys = [];          // os meus pedidos como comprador
+let newsFor = null, newsBusy = false, lastUnread = null;
+const memory = new Map();
+function stored(kind) {
+  const key = `bedia:${kind}:${me?.id}`;
+  try { return new Set(JSON.parse(localStorage.getItem(key)) || []); } catch (e) { return new Set(memory.get(key)); }
+}
+function store(kind, set) {
+  const key = `bedia:${kind}:${me?.id}`, list = [...set].slice(-200);
+  memory.set(key, list);
+  try { localStorage.setItem(key, JSON.stringify(list)); } catch (e) { /* sem armazenamento */ }
+}
+const answerKey = (b) => `${b.post_id}:${b.status}:${b.created_at}`;
+const newAnswers = () => { const read = stored('read'); return buys.filter(b => b.status !== 'pending' && !read.has(answerKey(b))).length; };
+const markAnswersRead = () => store('read', new Set([...stored('read'), ...buys.filter(b => b.status !== 'pending').map(answerKey)]));
+const answerText = (b) => b.status === 'approved'
+  ? `✅ Leitura liberada: <b>${esc(b.post?.title || 'obra')}</b>. Já podes ler.`
+  : `❌ O vendedor não liberou <b>${esc(b.post?.title || 'obra')}</b>. Se já pagaste, fala com ele no WhatsApp.`;
+
+function popup(html, href) {
+  let box = $('#alert');
+  if (!box) {
+    box = document.createElement('div');
+    box.id = 'alert'; box.setAttribute('role', 'alert'); box.setAttribute('popover', 'manual');
+    document.body.append(box);
+  }
+  box.innerHTML = `<a href="${esc(href)}">${html}</a><button aria-label="Fechar aviso">✕</button>`;
+  const close = () => { clearTimeout(box.timer); if (box.matches(':popover-open')) box.hidePopover(); };
+  box.onclick = close;
+  close(); box.showPopover?.();
+  box.timer = setTimeout(close, 12000);
+}
+
+async function checkNews() {
+  if (!me || newsBusy) return;
+  newsBusy = true;
+  const user = me.id;
+  try {
+    const [sales, mine, notes] = await Promise.all([
+      sb.rpc('my_sales'),
+      sb.from('purchase_requests').select('post_id,status,created_at,post:posts(title)').eq('buyer_id', user),
+      sb.from('notifications').select('id', { count: 'exact', head: true }).eq('to_id', user).eq('read', false)
+    ]);
+    if (me?.id !== user) return;
+    if (newsFor !== user) { newsFor = user; lastUnread = null; buys = []; }
+    const seen = stored('seen');
+    const asks = (sales.data || []).filter(r => r.status === 'pending');
+    const newAsks = sales.error ? [] : asks.filter(r => !seen.has(`ask:${r.post_id}:${r.buyer_id}:${r.created_at}`));
+    if (!mine.error) buys = mine.data || [];
+    const newOnes = buys.filter(b => b.status !== 'pending' && !seen.has(answerKey(b)));
+    const count = notes.error ? unread : notes.count || 0;
+    const changed = newAsks.length || newOnes.length || count !== unread || (!sales.error && asks.length !== pendingSales);
+    if (!sales.error) pendingSales = asks.length;
+
+    if (newOnes.length) popup(answerText(newOnes[0]), `#/obra/${newOnes[0].post_id}`);
+    else if (newAsks.length) popup(`💰 <b>@${esc(newAsks[0].handle)}</b> pediu <b>${esc(newAsks[0].title)}</b>. Toca para responder.`, '#/vendas');
+    else if (lastUnread !== null && count > lastUnread) popup('🔔 Tens uma notificação nova.', '#/avisos');
+    lastUnread = count;
+    newAsks.forEach(r => seen.add(`ask:${r.post_id}:${r.buyer_id}:${r.created_at}`));
+    newOnes.forEach(b => seen.add(answerKey(b)));
+    store('seen', seen);
+    if (changed) await paintAccount();
+
+    /* atualiza a página aberta, sem interromper quem está a escrever ou com uma janela aberta */
+    const approved = newOnes.find(b => location.hash === `#/obra/${b.post_id}`);
+    if (approved && $('#buyDialog').open) $('#buyDialog').close();
+    if ($('dialog[open]') || document.activeElement?.matches?.('input,textarea,select')) return;
+    if (approved || (newAsks.length && location.hash === '#/vendas')) await route();
+  } finally { newsBusy = false; }
+}
+const pollNews = () => { if (me && !document.hidden) checkNews().catch(console.error); };
+setInterval(pollNews, CHECK_EVERY);
+document.addEventListener('visibilitychange', pollNews);
 
 /* ---------- administração ---------- */
 const adminButtons = (u, banned) => `
@@ -898,11 +984,11 @@ function openBuy() {
   $('#buyDialog').showModal();
 }
 
-function waLink(contact) {
+function waLink(contact, text = '', label = 'Falar no WhatsApp') {
   const t = String(contact).trim();
   if (!/^\+?[\d\s]{9,}$/.test(t)) return '';
   const d = t.replace(/\D/g, '');
-  return `<a class="btn primary block" href="https://wa.me/${d.length === 9 ? '244' + d : d}" target="_blank" rel="noopener noreferrer">Falar no WhatsApp</a>`;
+  return `<a class="btn primary block" href="https://wa.me/${d.length === 9 ? '244' + d : d}${text ? '?text=' + encodeURIComponent(text) : ''}" target="_blank" rel="noopener noreferrer">${label}</a>`;
 }
 
 async function showSale() {
@@ -912,16 +998,19 @@ async function showSale() {
   if (!sale) return toast('O vendedor ainda não preencheu os dados.');
   const own = me.id === current.author_id;
   const asked = own ? '' : await requestStatus(current.id);
-  const request = own ? '' : asked === 'pending' ? '<p class="notice">Pedido enviado. Aguarda que o vendedor libere a leitura.</p>'
+  const wa = waLink(sale.contact, own ? '' : `Olá! Paguei pela obra “${current.title}” na Bédia. O meu utilizador é @${me.handle}. Segue o comprovativo.`,
+    own ? 'Falar no WhatsApp' : 'Enviar comprovativo no WhatsApp');
+  const proof = own ? '' : `<p class="notice">📎 O comprovativo de pagamento deve ser enviado ${wa ? 'no WhatsApp' : 'ao contacto'} do vendedor.</p>`;
+  const request = own ? '' : asked === 'pending' ? '<p class="notice">Pedido enviado. Vais receber um aviso aqui quando o vendedor responder.</p>'
     : asked === 'approved' ? '<p class="notice">A tua leitura já está liberada.</p>'
-    : `<label style="display:block;margin-top:12px">Comprovativo (opcional)<input id="buyNote" maxlength="200" placeholder="Ex.: paguei hoje, referência 1234" style="width:100%"></label>
-      <button class="btn primary block" data-action="buy-request">Já paguei: pedir acesso</button>`;
+    : '<button class="btn primary block" data-action="buy-request">Já paguei: pedir acesso</button>';
   $('#buyBody').innerHTML = `<h2>${esc(current.title)}</h2><p class="price">${esc(current.price || 'Preço a combinar')}</p>
     <b>O que recebes</b><p class="data">${esc(sale.offer)}</p>
     <b>Pagamento</b><p class="data">${esc(sale.payment)}</p>
     <b>Contacto do vendedor</b><p class="data">${esc(sale.contact)}</p>
     <p class="notice">A Bédia não recebe este pagamento nem se responsabiliza pela entrega ou por reembolsos.</p>
-    ${waLink(sale.contact)}
+    ${proof}
+    ${wa}
     ${request}`;
   if (!$('#buyDialog').open) $('#buyDialog').showModal();
 }
@@ -1597,9 +1686,9 @@ const actions = {
   },
   'buy-request': async (el) => {
     el.disabled = true;
-    const { error } = await sb.rpc('request_access', { p: current.id, n: $('#buyNote').value.trim() });
+    const { error } = await sb.rpc('request_access', { p: current.id, n: '' });
     if (error) { el.disabled = false; throw error; }
-    $('#buyDialog').close(); toast('Pedido enviado ao vendedor.'); await route();
+    toast('Pedido enviado. Envia agora o comprovativo.'); await showSale(); await route();
   },
   save: async (el) => {
     if (needLogin()) return;
@@ -1702,8 +1791,7 @@ document.addEventListener('keydown', (e) => {
   if (sb) {
     sb.auth.onAuthStateChange((event) => { if (event === 'PASSWORD_RECOVERY') setTimeout(() => openAuth('newpass'), 0); });
     try { await loadSession(); } catch (e) { fail(e); }
-    // atualiza o contador de notificações sozinho
-    setInterval(() => { if (me && !document.hidden) paintAccount().catch(() => {}); }, 60000);
+    pollNews();
   }
   await route();
 })();
