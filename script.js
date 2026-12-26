@@ -74,7 +74,7 @@ function card(p, rank) {
         <img src="${thumbOf(p)}" alt="" loading="lazy">
         ${rank ? `<span class="rank">${rank}º</span>` : ''}
         ${p.featured && !rank ? '<span class="seal">★ Destaque</span>' : ''}
-        <span class="tag">${p.nsfw ? 'Sensível · ' : ''}${p.for_sale ? `À venda${p.price ? ' · ' + esc(p.price) : ''}` : label}</span>
+        <span class="tag ${owned.has(p.id) ? 'bought' : ''}">${p.nsfw ? 'Sensível · ' : ''}${owned.has(p.id) ? '✓ Comprado' : p.for_sale ? `À venda${p.price ? ' · ' + esc(p.price) : ''}` : label}</span>
       </span>
       <h3>${esc(p.title)}</h3>
     </a>
@@ -89,18 +89,20 @@ const empty = (title, text, button = '<button class="btn primary" data-action="p
 /* ---------- sessão ---------- */
 let me = null;            // perfil com sessão iniciada
 let saved = new Set();    // obras guardadas
+let owned = new Set();    // obras que esta conta comprou (leitura liberada)
 let isAdmin = false;      // só para mostrar os botões: quem manda é a base de dados (admin.sql)
 let isSuspended = false;
 let pendingSales = 0;     // pedidos de compra por responder
 
 async function loadSession() {
   const { data: { session } } = await sb.auth.getSession();
-  me = null; saved = new Set(); isAdmin = false; isSuspended = false; pendingSales = 0;
+  me = null; saved = new Set(); owned = new Set(); isAdmin = false; isSuspended = false; pendingSales = 0;
   if (session) {
     const id = session.user.id;
     me = must(await sb.from('profiles').select('*').eq('id', id).maybeSingle());
     if (me) {
       saved = new Set(must(await sb.from('bookmarks').select('post_id').eq('user_id', id)).map(b => b.post_id));
+      owned = new Set(((await sb.from('access').select('post_id').eq('user_id', id)).data || []).map(a => a.post_id));
       /* se o admin.sql ainda não foi executado, estas perguntas falham e ficam em "não" */
       const has = async (table) => !!(await sb.from(table).select('user_id').eq('user_id', id).maybeSingle()).data;
       [isAdmin, isSuspended] = await Promise.all([has('admins'), has('suspended')]);
@@ -138,7 +140,7 @@ async function route() {
   const [path, query = ''] = hash.split('?');
   const [name = '', arg = ''] = path.split('/');
   const params = new URLSearchParams(query);
-  const views = { ler: read, venda: forSale, '': home, destaques: ranking, explorar: explore, seguindo: following, salvos: savedPage, obra: work, u: profile, avisos: notifications, admin: adminPage, vendas: salesPage };
+  const views = { ler: read, venda: forSale, '': home, destaques: ranking, explorar: explore, seguindo: following, salvos: savedPage, obra: work, u: profile, avisos: notifications, admin: adminPage, vendas: salesPage, comprados: boughtPage };
   const tab = name === '' ? 'home' : name;
   document.body.classList.remove('no-scroll');
   if (observer) { observer.disconnect(); observer = null; }
@@ -258,7 +260,7 @@ async function home(my) {
   const hero = first ? `
     <section class="hero">
       <div>
-        <span class="seal">★ Obra em destaque</span>
+        <span class="seal">★ Obra em destaque</span>${owned.has(first.id) ? ' <span class="seal">✓ Comprado</span>' : ''}
         <h1>${esc(first.title)}</h1>
         ${stars(first)}
         <p>${esc((first.description || 'Uma das obras mais bem avaliadas pela comunidade.').slice(0, 180))}</p>
@@ -415,7 +417,8 @@ async function work(my, id) {
                 : '<button class="link" data-action="report">Denunciar</button>' + (isAdmin ? '<button class="btn danger" data-action="delete">Apagar (admin)</button>' : '')}
         </div>
       </div>
-      ${p.for_sale ? `<div class="panel"><p class="muted">Esta obra está à venda</p><p class="price">${esc(p.price || 'Preço a combinar')}</p>
+      ${p.for_sale && !own && owned.has(p.id) ? '<div class="panel"><p><b>✓ Já compraste esta obra.</b></p><br><a class="btn block" href="#/comprados">Ver os meus comprados</a></div>'
+        : p.for_sale ? `<div class="panel"><p class="muted">Esta obra está à venda</p><p class="price">${esc(p.price || 'Preço a combinar')}</p>
         <button class="btn primary block" data-action="buy">${own ? 'Ver os meus dados de venda' : 'Comprar este mangá'}</button></div>` : ''}
       ${own && p.for_sale ? `<div class="panel"><h3>Pedidos de compra</h3><p class="muted">Vê quem pediu esta obra e libera só quem já pagou.</p><br>
         <a class="btn primary block" href="#/vendas">Abrir Minhas vendas</a></div>` : ''}
@@ -441,6 +444,16 @@ async function requestStatus(postId) {
   return data?.status || '';
 }
 
+async function boughtPage(my) {
+  if (!me) { app.innerHTML = empty('Comprados', 'Entra para veres o que compraste.', '<button class="btn primary" data-action="login">Entrar</button>'); return; }
+  const rows = owned.size ? must(await posts().in('id', [...owned]).order('created_at', { ascending: false })) : [];
+  if (my !== ticket) return;
+  document.title = 'Comprados · Bédia';
+  app.innerHTML = `<div class="head"><div><h2>Comprados</h2><p class="muted">As obras que compraste e já podes ler.</p></div></div>
+    ${rows.length ? `<div class="grid">${rows.map(p => card(p)).join('')}</div>`
+      : empty('Ainda não compraste nada', 'Quando o vendedor liberar uma compra, ela aparece aqui.', '<a class="btn primary" href="#/venda">Ver obras à venda</a>')}`;
+}
+
 async function salesPage(my) {
   if (!me) { app.innerHTML = empty('Minhas vendas', 'Entra para veres os teus pedidos.', '<button class="btn primary" data-action="login">Entrar</button>'); return; }
   const rows = must(await sb.rpc('my_sales')) || [];
@@ -463,7 +476,10 @@ async function salesPage(my) {
 
 async function forSale(my) {
   app.innerHTML = `<div class="head"><div><h2>À venda</h2><p class="muted">A Bédia não participa nos pagamentos. <button class="link" data-action="legal" data-doc="vendas">Lê antes de comprar.</button></p></div></div><div id="results"></div>`;
-  await list(my, $('#results'), () => posts().eq('for_sale', true).order('created_at', { ascending: false }),
+  await list(my, $('#results'), () => {
+    const query = posts().eq('for_sale', true);
+    return (owned.size ? query.not('id', 'in', `(${[...owned].join(',')})`) : query).order('created_at', { ascending: false });
+  },
     empty('Nada à venda', 'Os artistas podem pôr as suas obras à venda ao publicar.'));
 }
 
@@ -754,12 +770,16 @@ async function checkNews() {
   newsBusy = true;
   const user = me.id;
   try {
-    const [sales, mine, notes] = await Promise.all([
+    const [sales, mine, notes, access] = await Promise.all([
       sb.rpc('my_sales'),
       sb.from('purchase_requests').select('post_id,status,created_at,post:posts(title)').eq('buyer_id', user),
-      sb.from('notifications').select('id', { count: 'exact', head: true }).eq('to_id', user).eq('read', false)
+      sb.from('notifications').select('id', { count: 'exact', head: true }).eq('to_id', user).eq('read', false),
+      sb.from('access').select('post_id').eq('user_id', user)
     ]);
     if (me?.id !== user) return;
+    const got = access.error ? owned : new Set((access.data || []).map(a => a.post_id));
+    const ownedChanged = got.size !== owned.size || [...got].some(id => !owned.has(id));
+    owned = got;
     if (newsFor !== user) { newsFor = user; lastUnread = null; buys = []; }
     const seen = stored('seen');
     const asks = (sales.data || []).filter(r => r.status === 'pending');
@@ -783,7 +803,11 @@ async function checkNews() {
     const approved = newOnes.find(b => location.hash === `#/obra/${b.post_id}`);
     if (approved && $('#buyDialog').open) $('#buyDialog').close();
     if ($('dialog[open]') || document.activeElement?.matches?.('input,textarea,select')) return;
-    if (approved || (newAsks.length && location.hash === '#/vendas')) await route();
+    if (approved || (ownedChanged && !location.hash.startsWith('#/ler/')) || (newAsks.length && location.hash === '#/vendas')) {
+      const y = window.scrollY;
+      await route();
+      window.scrollTo(0, y);
+    }
   } finally { newsBusy = false; }
 }
 const pollNews = () => { if (me && !document.hidden) checkNews().catch(console.error); };
@@ -940,6 +964,7 @@ function paintMenu() {
     go('#/', 'Início'), go('#/destaques', '★ Destaques'), go('#/explorar', 'Explorar'), go('#/venda', 'À venda'),
     go('#/seguindo', 'A seguir'), go('#/salvos', 'Guardados'),
     isAdmin ? go('#/admin', '🛡️ Administração') : '',
+    me ? go('#/comprados', '📚 Comprados') : '',
     me ? go('#/vendas', `💰 Minhas vendas${pendingSales ? ` (${pendingSales})` : ''}`) : '',
     me ? go('#/avisos', 'Notificações') + go('#/u/' + encodeURIComponent(me.handle), 'O meu perfil') + '<button data-action="edit-profile">Editar perfil</button>' : '',
     `<button data-action="theme">${dark ? '☀️ Modo claro' : '🌙 Modo escuro'}</button>`,
@@ -977,6 +1002,7 @@ async function copyLink() {
 function openBuy() {
   if (needLogin()) return;
   if (me.id === current.author_id) return showSale();
+  if (owned.has(current.id)) return toast('Já compraste esta obra.');
   $('#buyBody').innerHTML = `<h2>Antes de comprar</h2>${DISCLAIMER()}
     <label class="check"><input type="checkbox" id="buyOk"> Li e compreendi que a Bédia não se responsabiliza por esta compra.</label>
     <p class="msg" id="buyMsg" role="alert"></p>

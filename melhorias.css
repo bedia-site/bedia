@@ -118,3 +118,6 @@ footer .link:hover{color:var(--red);text-decoration:underline}
 #alert button{border:0;background:none;color:inherit;width:44px;height:44px;flex:none}
 @keyframes drop{from{transform:translateY(-20px);opacity:0}to{transform:none;opacity:1}}
 @media (prefers-reduced-motion:reduce){#alert:popover-open{animation:none}}
+
+/* obra já comprada */
+.tag.bought{background:#1f9d55;color:#fff;border-color:var(--ink)}
