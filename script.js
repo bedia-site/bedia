@@ -91,10 +91,11 @@ let me = null;            // perfil com sessão iniciada
 let saved = new Set();    // obras guardadas
 let isAdmin = false;      // só para mostrar os botões: quem manda é a base de dados (admin.sql)
 let isSuspended = false;
+let pendingSales = 0;     // pedidos de compra por responder
 
 async function loadSession() {
   const { data: { session } } = await sb.auth.getSession();
-  me = null; saved = new Set(); isAdmin = false; isSuspended = false;
+  me = null; saved = new Set(); isAdmin = false; isSuspended = false; pendingSales = 0;
   if (session) {
     const id = session.user.id;
     me = must(await sb.from('profiles').select('*').eq('id', id).maybeSingle());
@@ -103,6 +104,7 @@ async function loadSession() {
       /* se o admin.sql ainda não foi executado, estas perguntas falham e ficam em "não" */
       const has = async (table) => !!(await sb.from(table).select('user_id').eq('user_id', id).maybeSingle()).data;
       [isAdmin, isSuspended] = await Promise.all([has('admins'), has('suspended')]);
+      pendingSales = ((await sb.rpc('my_sales')).data || []).filter(r => r.status === 'pending').length;
       if (isSuspended) toast('A tua conta está suspensa. Contacta o suporte.');
     }
   }
@@ -134,7 +136,7 @@ async function route() {
   const [path, query = ''] = hash.split('?');
   const [name = '', arg = ''] = path.split('/');
   const params = new URLSearchParams(query);
-  const views = { ler: read, venda: forSale, '': home, destaques: ranking, explorar: explore, seguindo: following, salvos: savedPage, obra: work, u: profile, avisos: notifications, admin: adminPage };
+  const views = { ler: read, venda: forSale, '': home, destaques: ranking, explorar: explore, seguindo: following, salvos: savedPage, obra: work, u: profile, avisos: notifications, admin: adminPage, vendas: salesPage };
   const tab = name === '' ? 'home' : name;
   document.body.classList.remove('no-scroll');
   if (observer) { observer.disconnect(); observer = null; }
@@ -235,11 +237,20 @@ async function list(my, box, make, emptyHtml) {
 }
 
 /* ---------- páginas ---------- */
+/* obras com 20 ou mais leitores (o mínimo está em vendas_leituras.sql) */
+async function mostRead() {
+  const { data } = await sb.rpc('most_read');   // sem o SQL novo, a secção simplesmente não aparece
+  if (!data?.length) return [];
+  const rows = must(await posts().in('id', data.map(r => r.post_id)));
+  return data.map(r => rows.find(p => p.id === r.post_id)).filter(Boolean);
+}
+
 async function home(my) {
   const [top, recent] = (await Promise.all([
     posts().eq('featured', true).eq('nsfw', false).order('rating_score', { ascending: false }).order('featured_at', { ascending: false }).limit(11),
     posts().order('created_at', { ascending: false }).limit(10)
   ])).map(must);
+  const popular = await mostRead();
   if (my !== ticket) return;
   const [first, ...rest] = top;
   const hero = first ? `
@@ -262,7 +273,11 @@ async function home(my) {
       </div>
       <img src="mascote3.png" alt="" onerror="this.remove()">
     </section>`;
-  app.innerHTML = `${hero}
+  const popularHtml = popular.length ? `<section><div class="head"><h2>🔥 Mangás mais lidos</h2></div>
+    <div class="rail">${popular.map((p, i) => card(p, i + 1)).join('')}</div></section>` : '';
+  app.innerHTML = `${popularHtml}
+    ${pendingSales ? `<p class="notice">Tens ${pendingSales} ${pendingSales === 1 ? 'pedido' : 'pedidos'} de compra à espera. <a class="link" href="#/vendas">Ver pedidos</a></p>` : ''}
+    ${hero}
     ${me ? '' : HOW}
     ${historyHtml()}
     ${rest.length ? `<section><div class="head"><h2>Mais bem avaliadas</h2><a class="link" href="#/destaques">Ver ranking</a></div>
@@ -283,13 +298,12 @@ async function ranking(my) {
 
 async function explore(my, _, params) {
   const q = params.get('q') || '';
-  const cat = params.get('cat') || '';
   const kind = params.get('kind') || '';
   const sort = params.get('sort') || 'recent';
   const genre = params.get('genre') || '';
   $('#searchInput').value = q;
   const link = (patch) => {
-    const p = new URLSearchParams({ q, cat, kind, genre, sort, ...patch });
+    const p = new URLSearchParams({ q, kind, genre, sort, ...patch });
     return '#/explorar?' + p;
   };
   app.innerHTML = `
@@ -299,7 +313,6 @@ async function explore(my, _, params) {
         <option value="recent">Mais recentes</option><option value="rating">Melhor avaliadas</option><option value="talk">Mais comentadas</option>
       </select></label></div>
     <div class="chips">${[['', 'Tudo'], ...Object.entries(KINDS)].map(([k, n]) => `<a class="btn ${k === kind ? 'on' : ''}" href="${esc(link({ kind: k }))}">${esc(n)}</a>`).join('')}</div>
-    <div class="chips">${['', ...CATEGORIES].map(c => `<a class="btn ${c === cat ? 'on' : ''}" href="${esc(link({ cat: c }))}">${esc(c || 'Todas as categorias')}</a>`).join('')}</div>
     <div id="results"></div>`;
   $('#sort').value = sort;
   $('#genreSel').value = genre;
@@ -308,12 +321,11 @@ async function explore(my, _, params) {
   const order = { recent: 'created_at', rating: 'rating_score', talk: 'comment_count' }[sort] || 'created_at';
   await list(my, $('#results'), () => {
     let query = posts();
-    if (cat) query = query.eq('category', cat);
     if (kind) query = query.eq('kind', kind);
     if (genre) query = query.contains('genres', [genre]);
     if (q) query = query.ilike('search', `%${likeSafe(q.replace(/^[#@]/, '').toLowerCase())}%`);
     return query.order(order, { ascending: false });
-  }, empty('Nada encontrado', 'Experimenta outra palavra ou categoria.'));
+  }, empty('Nada encontrado', 'Experimenta outra palavra ou outro género.'));
 }
 
 async function following(my) {
@@ -353,6 +365,8 @@ async function work(my, id) {
   const hasAccess = isAdmin || (me && p.for_sale && !own0) ? isAdmin || !!must(await sb.from('access').select('post_id').eq('post_id', id).eq('user_id', me.id).maybeSingle()) : false;
   const locked = p.for_sale && !own0 && !hasAccess;
   const chapters = locked ? [] : await chaptersOf(p);
+  const asked = locked && me ? await requestStatus(id) : '';
+  const readers = isArt(p) ? 0 : Number((await sb.rpc('read_count', { p: id })).data) || 0;
   const [mine, follow] = me ? (await Promise.all([
     sb.from('ratings').select('stars').eq('post_id', id).eq('user_id', me.id).maybeSingle(),
     sb.from('follows').select('followed_id').eq('follower_id', me.id).eq('followed_id', p.author_id).maybeSingle()
@@ -366,7 +380,9 @@ async function work(my, id) {
   const art = isArt(p);
   const gallery = chapters.flatMap(c => c.images || []).map(safeUrl).filter(Boolean);
   const lockedHtml = `<span class="cover main-cover ${p.nsfw ? 'blur' : ''}"><img src="${thumbOf(p)}" alt="Capa de ${esc(p.title)}"></span>
-    <div class="panel"><h3>Mangá à venda</h3><p class="muted">Os capítulos ficam disponíveis depois de comprares e de o vendedor liberar a tua leitura.</p></div>`;
+    <div class="panel"><h3>Mangá à venda</h3><p class="muted">Os capítulos ficam disponíveis depois de comprares e de o vendedor liberar a tua leitura.</p>
+      ${asked === 'pending' ? '<p class="notice">O teu pedido foi enviado. Aguarda a resposta do vendedor.</p>' : ''}
+      ${asked === 'refused' ? '<p class="notice">O vendedor recusou o teu pedido. Se já pagaste, fala com ele e pede outra vez.</p>' : ''}</div>`;
   const left = locked ? lockedHtml : art
     ? `<div class="panel gallery ${p.nsfw ? '' : ''}">${gallery.map((s, i) => `<img src="${esc(s)}" alt="${esc(p.title)} ${i + 1}" ${i ? 'loading="lazy"' : ''}>`).join('') || '<p class="muted">Sem imagens.</p>'}</div>
        ${own ? '<button class="btn" data-action="edit" data-step="2">Editar imagens</button>' : ''}`
@@ -386,7 +402,7 @@ async function work(my, id) {
           ${own || !p.author ? '' : `<button class="btn ${follow ? 'on' : ''}" data-action="follow" data-id="${esc(p.author_id)}">${follow ? 'A seguir' : 'Seguir'}</button>`}
         </div>
         <h1>${esc(p.title)}</h1>
-        <p class="muted">${esc(KINDS[p.kind] || 'Mangá')} · ${esc(p.category)} · ${ago(p.created_at)}${p.edited_at ? ' · editada' : ''}</p>
+        <p class="muted">${esc(KINDS[p.kind] || 'Mangá')} · ${esc(p.category)} · ${ago(p.created_at)}${p.edited_at ? ' · editada' : ''}${readers ? ` · ${readers} ${readers === 1 ? 'leitor' : 'leitores'}` : ''}</p>
         ${p.description ? `<p class="desc">${esc(p.description)}</p>` : ''}
         <p class="row tags">${(p.genres || []).map(g => `<a class="btn" href="#/explorar?genre=${encodeURIComponent(g)}">${esc(g)}</a>`).join('')}${(p.tags || []).map(t => `<a href="#/explorar?q=${encodeURIComponent(t)}">#${esc(t)}</a>`).join('')}</p>
         <div class="row" style="margin-top:14px">
@@ -399,8 +415,8 @@ async function work(my, id) {
       </div>
       ${p.for_sale ? `<div class="panel"><p class="muted">Esta obra está à venda</p><p class="price">${esc(p.price || 'Preço a combinar')}</p>
         <button class="btn primary block" data-action="buy">${own ? 'Ver os meus dados de venda' : 'Comprar este mangá'}</button></div>` : ''}
-      ${own && p.for_sale ? `<div class="panel"><h3>Liberar leitura</h3><p class="muted">Depois de combinares e receberes o pagamento, escreve o nome de utilizador do comprador.</p>
-        <form id="accessForm" class="row" style="margin:10px 0"><input id="accessHandle" maxlength="20" placeholder="nome do comprador" aria-label="Nome do comprador" style="flex:1;min-width:0"><button class="btn primary">Liberar</button></form><div id="accessList"></div></div>` : ''}
+      ${own && p.for_sale ? `<div class="panel"><h3>Pedidos de compra</h3><p class="muted">Vê quem pediu esta obra e libera só quem já pagou.</p><br>
+        <a class="btn primary block" href="#/vendas">Abrir Minhas vendas</a></div>` : ''}
       <div class="panel" id="ratingBox"></div>
       <div class="panel">
         <h3 id="commentTitle">Comentários</h3>
@@ -413,33 +429,34 @@ async function work(my, id) {
       </div>
     </aside></div>`;
   paintRating();
-  if (own && p.for_sale) await initAccess();
   $('#commentForm').onsubmit = sendComment;
   await loadComments();
 }
 
-async function loadAccess() {
-  const id = current.id;
-  const rows = must(await sb.from('access').select('user_id,user:profiles!access_user_id_fkey(handle)').eq('post_id', id));
-  const box = $('#accessList');
-  if (current.id !== id || !box) return;
-  box.innerHTML = rows.map(r => `<div class="access-row"><span>@${esc(r.user?.handle)}</span><button class="link danger" data-action="revoke" data-user="${esc(r.user_id)}">Retirar</button></div>`).join('')
-    || '<p class="muted">Ainda ninguém tem acesso.</p>';
+/* ---------- minhas vendas ---------- */
+async function requestStatus(postId) {
+  const { data } = await sb.from('purchase_requests').select('status').eq('post_id', postId).eq('buyer_id', me.id).maybeSingle();
+  return data?.status || '';
 }
-async function initAccess() {
-  $('#accessForm').onsubmit = async (e) => {
-    e.preventDefault();
-    const name = $('#accessHandle').value.trim();
-    if (!name) return;
-    try {
-      const u = must(await sb.from('profiles').select('id,handle').ilike('handle', likeSafe(name)).maybeSingle());
-      if (!u) return toast('Não existe nenhum utilizador com esse nome.');
-      must(await sb.from('access').upsert({ post_id: current.id, user_id: u.id }, { onConflict: 'post_id,user_id' }));
-      $('#accessHandle').value = ''; toast(`Leitura liberada para @${u.handle}.`);
-      await loadAccess();
-    } catch (err) { fail(err); }
+
+async function salesPage(my) {
+  if (!me) { app.innerHTML = empty('Minhas vendas', 'Entra para veres os teus pedidos.', '<button class="btn primary" data-action="login">Entrar</button>'); return; }
+  const rows = must(await sb.rpc('my_sales')) || [];
+  if (my !== ticket) return;
+  pendingSales = rows.filter(r => r.status === 'pending').length;
+  document.title = 'Minhas vendas · Bédia';
+  const btn = (r, ok, label, cls = '') => `<button class="btn ${cls}" data-action="answer" data-post="${esc(r.post_id)}" data-buyer="${esc(r.buyer_id)}" data-name="${esc(r.handle)}" data-ok="${ok}">${label}</button>`;
+  const block = (title, status, none, actions) => {
+    const list = rows.filter(r => r.status === status);
+    return `<div class="panel"><h3>${title} (${list.length})</h3>${list.map(r => `<div class="admin-row">
+      <span><a class="link" href="#/u/${encodeURIComponent(r.handle)}">@${esc(r.handle)}</a> · <a class="link" href="#/obra/${esc(r.post_id)}">${esc(r.title)}</a>
+      <small class="muted">${r.created_at ? ago(r.created_at) : ''}${r.note ? ' · ' + esc(r.note) : ''}</small></span>
+      <span class="row">${actions(r)}</span></div>`).join('') || `<p class="muted">${none}</p>`}</div>`;
   };
-  await loadAccess();
+  app.innerHTML = `<div class="head"><div><h2>Minhas vendas</h2><p class="muted">Confirma no teu banco ou telemóvel que o dinheiro chegou antes de liberar.</p></div></div>
+    ${block('Pedidos à espera', 'pending', 'Sem pedidos novos.', r => btn(r, 1, 'Liberar', 'primary') + btn(r, 0, 'Recusar', 'danger'))}
+    ${block('Com acesso', 'approved', 'Ainda ninguém tem acesso.', r => btn(r, 0, 'Retirar', 'danger'))}
+    ${block('Recusados', 'refused', 'Nenhum pedido recusado.', () => '')}`;
 }
 
 async function forSale(my) {
@@ -496,6 +513,7 @@ async function read(my, id, _, number) {
   if (my !== ticket) return;
   document.title = `${chapter.title} · ${p.title}`;
   remember(p, n);
+  if (me) sb.rpc('register_read', { p: p.id }).then(() => {}, () => {});
   const nav = () => `<div class="row">
     ${n > 1 ? `<a class="btn" data-nav="prev" href="#/ler/${esc(id)}/${n - 1}">‹ Anterior</a>` : ''}
     ${n < chapters.length ? `<a class="btn primary" data-nav="next" href="#/ler/${esc(id)}/${n + 1}">Próximo ›</a>` : ''}</div>`;
@@ -836,6 +854,7 @@ function paintMenu() {
     go('#/', 'Início'), go('#/destaques', '★ Destaques'), go('#/explorar', 'Explorar'), go('#/venda', 'À venda'),
     go('#/seguindo', 'A seguir'), go('#/salvos', 'Guardados'),
     isAdmin ? go('#/admin', '🛡️ Administração') : '',
+    me ? go('#/vendas', `💰 Minhas vendas${pendingSales ? ` (${pendingSales})` : ''}`) : '',
     me ? go('#/avisos', 'Notificações') + go('#/u/' + encodeURIComponent(me.handle), 'O meu perfil') + '<button data-action="edit-profile">Editar perfil</button>' : '',
     `<button data-action="theme">${dark ? '☀️ Modo claro' : '🌙 Modo escuro'}</button>`,
     '<button data-action="legal" data-doc="vendas">Compras e vendas</button>',
@@ -891,13 +910,19 @@ async function showSale() {
   if (box && !box.checked) { $('#buyMsg').textContent = 'Marca a caixa para continuar.'; return; }
   const sale = must(await sb.from('sales').select('*').eq('post_id', current.id).maybeSingle());
   if (!sale) return toast('O vendedor ainda não preencheu os dados.');
+  const own = me.id === current.author_id;
+  const asked = own ? '' : await requestStatus(current.id);
+  const request = own ? '' : asked === 'pending' ? '<p class="notice">Pedido enviado. Aguarda que o vendedor libere a leitura.</p>'
+    : asked === 'approved' ? '<p class="notice">A tua leitura já está liberada.</p>'
+    : `<label style="display:block;margin-top:12px">Comprovativo (opcional)<input id="buyNote" maxlength="200" placeholder="Ex.: paguei hoje, referência 1234" style="width:100%"></label>
+      <button class="btn primary block" data-action="buy-request">Já paguei: pedir acesso</button>`;
   $('#buyBody').innerHTML = `<h2>${esc(current.title)}</h2><p class="price">${esc(current.price || 'Preço a combinar')}</p>
     <b>O que recebes</b><p class="data">${esc(sale.offer)}</p>
     <b>Pagamento</b><p class="data">${esc(sale.payment)}</p>
     <b>Contacto do vendedor</b><p class="data">${esc(sale.contact)}</p>
     <p class="notice">A Bédia não recebe este pagamento nem se responsabiliza pela entrega ou por reembolsos.</p>
     ${waLink(sale.contact)}
-    <p class="muted" style="margin-top:10px">Depois de combinares e pagares, o vendedor liberará a tua leitura aqui no site.</p>`;
+    ${request}`;
   if (!$('#buyDialog').open) $('#buyDialog').showModal();
 }
 
@@ -1563,9 +1588,18 @@ const actions = {
     current.liked = on; current.like_count = Math.max(0, (current.like_count || 0) + (on ? 1 : -1));
     el.classList.toggle('on', on); $('#likeN').textContent = current.like_count; el.disabled = false;
   },
-  revoke: async (el) => {
-    must(await sb.from('access').delete().eq('post_id', current.id).eq('user_id', el.dataset.user));
-    await loadAccess();
+  answer: async (el) => {
+    const ok = el.dataset.ok === '1', name = el.dataset.name;
+    if (!await ask(ok ? 'Liberar leitura?' : 'Recusar este acesso?',
+      ok ? `Confirma que @${name} já te pagou.` : `@${name} não vai poder ler a obra.`, ok ? 'Liberar' : 'Recusar')) return;
+    must(await sb.rpc('answer_request', { p: el.dataset.post, buyer: el.dataset.buyer, approve: ok }));
+    toast(ok ? `Leitura liberada para @${name}.` : 'Pedido recusado.'); await route();
+  },
+  'buy-request': async (el) => {
+    el.disabled = true;
+    const { error } = await sb.rpc('request_access', { p: current.id, n: $('#buyNote').value.trim() });
+    if (error) { el.disabled = false; throw error; }
+    $('#buyDialog').close(); toast('Pedido enviado ao vendedor.'); await route();
   },
   save: async (el) => {
     if (needLogin()) return;
